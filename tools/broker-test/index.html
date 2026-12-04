@@ -8,7 +8,8 @@
       body { font: 15px/1.4 system-ui, sans-serif; margin: 2rem; color: #222; background: #fafaf8; }
       h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
       p { margin: 0 0 1rem; color: #555; max-width: 60rem; }
-      table { border-collapse: collapse; margin: 1rem 0; }
+      .scroll { overflow-x: auto; margin: 1rem 0; }
+      table { border-collapse: collapse; }
       th, td { border: 1px solid #ddd; padding: .45rem .7rem; text-align: left; vertical-align: top; }
       thead th { background: #eee; font-weight: 600; font-size: .85rem; }
       tbody th { font-weight: 600; }
@@ -35,7 +36,7 @@
       Test messages use random topics and are cleaned up afterwards.
     </p>
     <button id="run">Run again</button>
-    <table id="results"></table>
+    <div class="scroll"><table id="results"></table></div>
     <form id="add">
       <input id="add-url" placeholder="wss://example.org:8884/mqtt" />
       <button type="submit">Add broker</button>
