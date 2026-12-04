@@ -148,7 +148,8 @@ Session intents:
 | `body.type` (sender) | Fields | Effect |
 |---|---|---|
 | `rename` any member | `name` | changes the member's name |
-| `start` any member | – | seats the online members, calls `game.setup`, phase → `playing` |
+| `start` any member | – | seats the online members, calls `game.setup` with `settings`, phase → `playing` |
+| `configure` host, in `lobby` | `settings` | replaces `settings` after `game.checkSettings` accepts them (e.g. the card set) |
 | `admit` host | `player`, `as?` | moves `player` from `pending` to `members`; with `as`, it takes over the offline member `as` instead (returning player on a new device) |
 | `deny` host | `player` | drops `player` from `pending` |
 | `remove` host | `player` | removes a member |
@@ -180,6 +181,7 @@ Sent by the host when it rejects an intent. Only the addressee shows it.
     { "id": "<playerId>", "name": "Anna" }
   ],
   "acks": { "<playerId>": 17 }, // last intent seq processed per member
+  "settings": { "deck": "demo" }, // game-defined, chosen by the host in the lobby
   "game": null                // game state; null outside "playing"
 }
 ```
@@ -193,7 +195,8 @@ by the next one, and any member can take over as host from it.
 
 The first visitor generates a secret (if the URL has none), connects, sends
 `hello`, waits 3 s, and on silence publishes `state` with `epoch 1, rev 1`,
-itself as host and only member, phase `lobby`.
+itself as host and only member, phase `lobby`, and `settings` from
+`game.defaultSettings()`.
 
 ### 6.2 Joining
 
@@ -277,7 +280,8 @@ them to the game's `GameDefinition` (see [game-api.md](game-api.md)):
 
 | Moment | Call |
 |---|---|
-| `start` intent | `setup(seatedPlayers, rng)` |
+| `configure` intent | `checkSettings(settings)` |
+| `start` intent | `setup(seatedPlayers, rng, settings)` |
 | game intent | `applyIntent(game, player, body, rng)` |
 | member joins during `playing` | `onMemberJoined(game, player)` |
 | presence changes during `playing` | `onPresenceChange(game, player, online)` |

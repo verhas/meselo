@@ -14,6 +14,8 @@ browsers talk to each other through a public relay.
 | `docs/` | Design documentation: architecture, protocol, decision records |
 | `packages/parlor/` | Game-independent library: transport, rooms, host-authoritative state sync. Reusable for other games of the same architecture |
 | `games/meselo/` | The Mesélő game: rules, UI and card art |
+| `games/meselo/public/decks/` | Card sets the host chooses from, one directory each ([card-sets.md](games/meselo/docs/card-sets.md)) |
+| `tools/imagegen/` | Scripts that generate placeholder art and turn images into a card set |
 | `tools/broker-test/` | Page and CLI that check public MQTT brokers for the features `parlor` needs |
 
 ## Development

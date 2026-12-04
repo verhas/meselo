@@ -5,7 +5,10 @@ A game is a plain object implementing `GameDefinition` from `parlor`
 membership and host election ([protocol.md](protocol.md)); the game supplies
 pure functions:
 
-- `setup(players, rng)` → initial game state for the seated players
+- `defaultSettings()` → the settings of a new room (e.g. the first card set)
+- `checkSettings(settings)` → the settings the host chose in the lobby, checked
+  and typed, or a rejection reason; they arrive as untyped JSON
+- `setup(players, rng, settings)` → initial game state for the seated players
 - `applyIntent(state, player, intent, rng)` → new state, or a rejection reason
 - `onMemberJoined(state, player)` → new state, and whether the newcomer is seated
 - `onMemberReplaced(state, from, to)` → new state where player `to` has taken

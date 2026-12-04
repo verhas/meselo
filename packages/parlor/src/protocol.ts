@@ -33,6 +33,8 @@ export type HelloBody = { name: string };
 export type SessionIntent =
   | { type: "rename"; name: string }
   | { type: "start" }
+  /** Host only, in the lobby. Game-defined settings, checked by the game. */
+  | { type: "configure"; settings: unknown }
   /** Host only. With `as`, the newcomer replaces that offline member. */
   | { type: "admit"; player: PlayerId; as?: PlayerId }
   /** Host only. */
@@ -55,7 +57,7 @@ export type Member = {
   seated: boolean;
 };
 
-export type RoomState<Game = unknown> = {
+export type RoomState<Game = unknown, Settings = unknown> = {
   epoch: number;
   rev: number;
   host: PlayerId;
@@ -66,6 +68,8 @@ export type RoomState<Game = unknown> = {
   pending: { id: PlayerId; name: string }[];
   /** Last intent seq processed per member. */
   acks: Record<PlayerId, number>;
+  /** Game settings the host chose in the lobby; `start` passes them to setup. */
+  settings: Settings;
   /** Game state; null outside "playing". */
   game: Game | null;
 };

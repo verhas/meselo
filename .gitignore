@@ -2,3 +2,5 @@ node_modules/
 dist/
 .DS_Store
 *.log
+# Source images of card sets; the game uses the WebP copies in public/decks/
+art/
