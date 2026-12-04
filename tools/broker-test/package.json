@@ -1,0 +1,21 @@
+{
+  "name": "broker-test",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Checks public MQTT brokers for the features parlor needs: wss, Last Will, retained messages, binary payloads.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "cli": "node src/cli.ts",
+    "check": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "mqtt": "^5.17.0"
+  }
+}

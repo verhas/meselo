@@ -1,0 +1,302 @@
+# Session protocol
+
+Status: draft v1, 2026-12-04
+
+This is the game-independent part of the protocol, implemented by `parlor`.
+Every game built on `parlor` uses it unchanged. Game-specific messages travel
+inside it as opaque payloads (see [Game layer](#game-layer)).
+
+TypeScript definitions: `packages/parlor/src/protocol.ts`.
+
+## 1. Model in one paragraph
+
+Everyone in a room is a **member**. One member is the **host**: it holds the
+authoritative **room state**, applies **intents** sent by members (including
+itself) and publishes the new full state after each change. Members detect
+each other through **presence** messages; the broker announces a member's
+disappearance with an MQTT *Last Will*. When the host disappears, the next
+online member in join order becomes host and continues from the last published
+state. Everything on the wire is encrypted with a key only the members know.
+
+## 2. Room secret, topics and encryption
+
+### 2.1 Room link
+
+```
+https://<user>.github.io/meselo/#<brokerId>.<secret>
+```
+
+`brokerId` names a broker from the client's built-in list (e.g. `hivemq`); the
+whole room uses that broker. The room creator picks the first broker in the
+list it can reach, so if a broker is down, a newly created room automatically
+uses the next one. Broker ids are never reused for a different server.
+
+`secret` is 16 random bytes, base64url without padding (22 characters). It is
+in the URL fragment, so it never reaches GitHub or the broker. Everything else
+is derived from it:
+
+| Value | Derivation |
+|---|---|
+| `roomTopicId` | first 16 chars of base64url(SHA-256(`"parlor-topic:" ‖ secret`)) |
+| `key` | HKDF-SHA-256(ikm = secret, salt = empty, info = `"parlor-key"`), 256-bit AES-GCM key |
+
+The broker sees only `roomTopicId`, which reveals nothing about the key.
+
+### 2.2 Topics
+
+All topics are under `parlor/1/<roomTopicId>/`:
+
+| Topic | Publisher | Retained | Carries |
+|---|---|---|---|
+| `msg` | any member | no | `hello`, `intent`, `reject` |
+| `state` | host | **yes** | `state` |
+| `presence/<playerId>` | that member, or the broker via Last Will | no | `presence` |
+
+Retaining `state` lets a joining member draw the screen at once. The protocol
+does not depend on it: a broker that does not retain still works, because the
+host answers every `hello` with the state.
+
+### 2.3 Wire format
+
+Each MQTT payload is binary:
+
+```
+IV (12 random bytes) ‖ AES-GCM ciphertext of UTF-8 JSON envelope
+```
+
+A payload that fails to decrypt is silently dropped (wrong room, stale
+version, or noise).
+
+### 2.4 MQTT settings
+
+- QoS 1 for `state` and `intent`, QoS 0 for the rest.
+- Keepalive 15 s, so the broker fires a Last Will within about 20 s after a
+  browser silently drops.
+- Clean session; client id = `parlor-<playerId>-<random>` (a reload gets a new
+  connection but keeps its `playerId`).
+
+## 3. Identity
+
+- **playerId**: 8 random bytes, base64url. Created on first visit to a room and
+  kept in `localStorage` under the room's `roomTopicId`, so a reload, a closed
+  and reopened tab, or a return after a lunch break rejoins as the same member.
+  A different browser or device is a new `playerId`; the host can still match
+  it to the returning member when admitting (5.3, `admit`).
+- **name**: chosen by the user, at most 24 characters, kept in `localStorage`
+  as the default for the next room.
+
+## 4. Envelope
+
+```jsonc
+{
+  "v": 1,              // session protocol version
+  "game": "meselo",    // GameDefinition.id
+  "gv": 1,             // GameDefinition.version
+  "from": "<playerId>",
+  "seq": 17,           // per-sender counter, see 7.1
+  "type": "intent",    // one of the message types in section 5
+  "body": { }
+}
+```
+
+Receivers drop envelopes with an unknown `v` or a different `game`. If `gv`
+differs from their own, they show "This room uses a different version of the
+game, please reload" and take no part in the room.
+
+## 5. Messages
+
+### 5.1 `presence` (topic `presence/<playerId>`)
+
+```jsonc
+{ "status": "online", "name": "Péter" }
+{ "status": "offline" }
+```
+
+- Sent with `online` right after connecting, and again whenever the user
+  changes their name.
+- The `offline` envelope is prepared at connect time and registered as the MQTT
+  Last Will, so the broker sends it if the connection dies.
+- A clean leave (closing the room from the UI, `pagehide`) publishes `offline`
+  explicitly, because MQTT does not send the Will on a clean disconnect.
+
+Only the host acts on presence; it records it in the state (`members[].online`).
+
+### 5.2 `hello` (topic `msg`)
+
+```jsonc
+{ "name": "Péter" }
+```
+
+Sent once after connecting. The host answers by republishing the current
+`state`. If the sender is not a member, the host first adds it to `pending`
+(see 6.2). If no host answers within 3 s, the room is not running: the sender
+creates it as host (see 6.1), even if a retained `state` arrived, because a
+retained state with no live host is left over from a finished room.
+
+### 5.3 `intent` (topic `msg`)
+
+```jsonc
+{ "scope": "session", "body": { "type": "start" } }
+{ "scope": "game",    "body": { /* game-defined */ } }
+```
+
+A request to change the state. The host's own actions are intents too, sent to
+itself through the same code path, so there is only one way state changes.
+
+Session intents:
+
+| `body.type` (sender) | Fields | Effect |
+|---|---|---|
+| `rename` any member | `name` | changes the member's name |
+| `start` any member | – | seats the online members, calls `game.setup`, phase → `playing` |
+| `admit` host | `player`, `as?` | moves `player` from `pending` to `members`; with `as`, it takes over the offline member `as` instead (returning player on a new device) |
+| `deny` host | `player` | drops `player` from `pending` |
+| `remove` host | `player` | removes a member |
+
+The host is whoever holds the role at the moment, including a member who took
+over (7.3). Intents from non-members are ignored, except that a pending member
+may `rename`. Game intents are validated by `game.applyIntent`.
+
+### 5.4 `reject` (topic `msg`)
+
+```jsonc
+{ "to": "<playerId>", "seq": 17, "reason": "It is not your turn" }
+```
+
+Sent by the host when it rejects an intent. Only the addressee shows it.
+
+### 5.5 `state` (topic `state`, retained)
+
+```jsonc
+{
+  "epoch": 2,                 // increases on every host change
+  "rev": 41,                  // increases on every state change
+  "host": "<playerId>",
+  "phase": "lobby",           // "lobby" | "playing"
+  "members": [                // in join order; this order decides succession
+    { "id": "<playerId>", "name": "Péter", "online": true, "seated": true }
+  ],
+  "pending": [                // waiting for the host to let them in
+    { "id": "<playerId>", "name": "Anna" }
+  ],
+  "acks": { "<playerId>": 17 }, // last intent seq processed per member
+  "game": null                // game state; null outside "playing"
+}
+```
+
+Always the full state, never a diff: a member that missed messages is repaired
+by the next one, and any member can take over as host from it.
+
+## 6. Room lifecycle
+
+### 6.1 Creating a room
+
+The first visitor generates a secret (if the URL has none), connects, sends
+`hello`, waits 3 s, and on silence publishes `state` with `epoch 1, rev 1`,
+itself as host and only member, phase `lobby`.
+
+### 6.2 Joining
+
+A `hello` from an unknown `playerId` puts it in `pending`. The host's screen
+shows the request; the newcomer sees "Waiting for the host to let you in".
+The host answers with a click:
+
+- **Let in**: `admit`. The newcomer is appended to `members`. During
+  `playing`, the game seats them through `onMemberJoined` with no history.
+- **Let in as a returning player**: `admit` with `as`. Offered when there are
+  offline members. The newcomer's `playerId` replaces the old one everywhere,
+  including in the game state (`game.onMemberReplaced`), so they continue with
+  their points and seat.
+- **Deny**: `deny`.
+
+A pending member that goes offline is dropped from `pending`.
+
+### 6.3 Reconnecting
+
+A known `playerId` (reload, network outage, lunch break in the same browser)
+needs no admission: the host flips `online` back to `true`. The member keeps
+their seat, points and everything else the game state says about them.
+
+### 6.4 Leaving
+
+On `offline` presence the host sets `online: false` and calls
+`game.onPresenceChange`. It does not remove the member: they may come back
+with their points. Only the host's `remove` deletes a member.
+
+### 6.5 Ending
+
+A game runs until everybody has left: when no member is online, the room is
+over. Nobody answers a later `hello`, so a visitor of the old link starts a
+fresh room (5.2) with no points. The last host clears the retained `state`
+(empty retained payload) if it leaves cleanly; otherwise the leftover is
+ignored as described in 5.2.
+
+## 7. Consistency rules
+
+### 7.1 Intents are applied at most once
+
+- Each member increments `seq` for every envelope it sends.
+- The host processes an intent only if `seq > acks[from]`, then sets
+  `acks[from] = seq`, whether it applied or rejected the intent.
+- After a reload, a member starts its counter at `acks[self] + 1` from the
+  first state it receives (it holds back intents until then).
+- A member resends an intent that is not acknowledged (`acks[self] < seq`)
+  after a host change, or after 5 s. Duplicates are harmless because of the
+  rule above.
+
+### 7.2 Which state wins
+
+A member keeps the state with the highest `(epoch, rev)`. Two states with the
+same `epoch` but different `host` can appear briefly during a takeover race;
+then the host that comes earlier in `members` wins, and the other one steps
+down (it stops publishing and becomes a normal member).
+
+### 7.3 Host takeover
+
+1. The host's `offline` presence arrives, or the host's connection is known to
+   be gone.
+2. Every member computes the **successor**: the first member in `members`
+   order, excluding the old host, that is online.
+3. The successor publishes the state it holds with `epoch + 1`, `rev + 1`,
+   `host = self`, the old host marked offline, and `game.onPresenceChange`
+   applied.
+4. If no new state arrives within 5 s, the next online member in order takes
+   over, then the next after 10 s, and so on.
+
+A former host that comes back sees a higher `epoch` and joins as a normal
+member. It does not reclaim the role.
+
+Because the host is the only writer, what happens between the last published
+state and the takeover is lost; at most the members resend their unacknowledged
+intents (7.1).
+
+## 8. Game layer
+
+`parlor` never looks inside `state.game` or a game intent's `body`. It hands
+them to the game's `GameDefinition` (see [game-api.md](game-api.md)):
+
+| Moment | Call |
+|---|---|
+| `start` intent | `setup(seatedPlayers, rng)` |
+| game intent | `applyIntent(game, player, body, rng)` |
+| member joins during `playing` | `onMemberJoined(game, player)` |
+| presence changes during `playing` | `onPresenceChange(game, player, online)` |
+
+Game-specific design (state shape, intents, phases) goes under
+`games/<game>/docs/`.
+
+## 9. Limits and non-goals
+
+- No protection against cheating: every member holds the full state.
+- Encryption keeps the broker and strangers out; it does not hide anything
+  from members.
+- Up to about 12 members and states up to a few tens of kilobytes. Larger rooms
+  would need state diffs; not planned.
+- No persistence beyond the retained `state` on the broker.
+
+## 10. Open questions
+
+- Which public brokers support WebSocket, retained messages and Last Will
+  reliably; keep a fallback list in the client.
+- Which public brokers go into the built-in list: each must offer `wss://`,
+  Last Will and retained messages. To be checked with a small test page.

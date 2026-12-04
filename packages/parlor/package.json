@@ -1,0 +1,16 @@
+{
+  "name": "parlor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Game-independent networking for small browser party games: transport, rooms, host-authoritative state sync.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsc -p ."
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

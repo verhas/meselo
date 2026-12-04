@@ -1,0 +1,15 @@
+{
+  "name": "meselo-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "games/*",
+    "tools/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w games/meselo",
+    "build": "npm run build -w games/meselo",
+    "check": "npm run check --workspaces --if-present"
+  }
+}

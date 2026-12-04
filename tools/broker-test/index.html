@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Broker test · parlor</title>
+    <style>
+      body { font: 15px/1.4 system-ui, sans-serif; margin: 2rem; color: #222; background: #fafaf8; }
+      h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+      p { margin: 0 0 1rem; color: #555; max-width: 60rem; }
+      table { border-collapse: collapse; margin: 1rem 0; }
+      th, td { border: 1px solid #ddd; padding: .45rem .7rem; text-align: left; vertical-align: top; }
+      thead th { background: #eee; font-weight: 600; font-size: .85rem; }
+      tbody th { font-weight: 600; }
+      .url { font: 12px ui-monospace, monospace; color: #777; font-weight: 400; }
+      td { font: 13px ui-monospace, monospace; white-space: nowrap; }
+      .pending { color: #999; }
+      .ok { background: #e6f4ea; color: #1e6b34; }
+      .fail { background: #fdecea; color: #a1261b; white-space: normal; max-width: 16rem; }
+      button, input { font: inherit; padding: .35rem .7rem; }
+      input { width: 24rem; }
+      @media (prefers-color-scheme: dark) {
+        body { background: #1b1b1d; color: #ddd; } p { color: #aaa; }
+        th, td { border-color: #3a3a3e; } thead th { background: #2a2a2e; }
+        .ok { background: #173b24; color: #8fd9a8; } .fail { background: #4a1d19; color: #f2a59d; }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Public MQTT broker test</h1>
+    <p>
+      Checks each broker, from this browser and this network, for what the game needs:
+      a secure WebSocket connection, message delivery, a 64 KiB binary message,
+      retained messages, and the Last Will sent when a connection drops.
+      Test messages use random topics and are cleaned up afterwards.
+    </p>
+    <button id="run">Run again</button>
+    <table id="results"></table>
+    <form id="add">
+      <input id="add-url" placeholder="wss://example.org:8884/mqtt" />
+      <button type="submit">Add broker</button>
+    </form>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
