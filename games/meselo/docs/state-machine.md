@@ -1,6 +1,6 @@
-# Game state machine (draft)
+# Game state machine
 
-Status: draft, 2026-12-04. Open questions are at the end.
+Status: implemented in `games/meselo/src/rules.ts`, 2026-12-05.
 
 This is the game layer: what lives in `RoomState.game` while the room's phase
 is `playing`, which intents change it, and how. Everything here runs in the
@@ -12,11 +12,14 @@ host's `applyIntent`; the session layer (lobby, presence, admission) is in
 ```mermaid
 stateDiagram-v2
     [*] --> clue: start (setup)
+    [*] --> waiting: fewer than 3 players
+    waiting --> clue: a 3rd player is available
     clue --> submit: tell (storyteller)
     clue --> clue: skip storyteller
     submit --> vote: every player has submitted or was skipped
     vote --> reveal: every player has voted or was skipped
     reveal --> clue: next
+    reveal --> waiting: next, fewer than 3 players
 ```
 
 There is no final round and no target score: the game goes on until the
@@ -24,6 +27,7 @@ players stop, that is, until everyone has left the room (session layer).
 
 | Phase | Who acts | What they do | The phase ends when |
 |---|---|---|---|
+| `waiting` | – | "Waiting for players" | 3 players are online and seated |
 | `clue` | storyteller | picks a card from their hand, says the clue on the call, optionally types it | the storyteller tells |
 | `submit` | the round's other players | each gives one card from their hand that fits the clue (two cards in a 3-player round) | all of them have submitted |
 | `vote` | the round's other players | each votes for the card they think is the storyteller's, not their own | all of them have voted |
@@ -43,8 +47,9 @@ already given her two cards, and Ben joins: the round finishes as a 3-player
 round with two cards each, Ben sees the table like an observer, and at the
 next round he gets 6 cards and everyone plays one card.
 
-A round needs at least 3 players. With fewer online, the `clue` phase waits
-and shows "Waiting for players".
+A round needs at least 3 players. With fewer, the game is `waiting`; the round
+starts by itself as soon as a third player comes online, joins or is seated
+again.
 
 ### Observers
 
@@ -81,9 +86,15 @@ those allowed to skip her show a *Continue without Anna* button.
   do not vote.
 
 The number of cards per player stays as fixed at round start. If skipping
-leaves no player besides the storyteller, the round is abandoned: the cards go
-back to their owners' hands, nobody scores, and the next storyteller starts a
-new `clue`.
+leaves no player besides the storyteller during `clue` or `submit`, the round
+is abandoned: the cards go back to their owners' hands, nobody scores, and the
+next storyteller starts a new round, which the skipped player sits out. In
+`vote` the cards are already on the table; if nobody is left to vote, the
+round ends with no points.
+
+When the host **removes** a member, they leave the current round the same way
+(a submission they made is withdrawn), and their hand goes to the discard
+pile.
 
 Going offline alone never skips anyone: a reload or a short network outage
 (iOS reports one only after ~5 s) must not cost a turn.
@@ -95,8 +106,8 @@ Standard rules, computed when `vote` ends:
 - If **all or none** of the voters found the storyteller's card: the
   storyteller gets 0, every voter gets 2.
 - **Otherwise:** the storyteller and every voter who found the card get 3.
-- **Every voter except the storyteller** gets 1 extra point for each vote on
-  their own card(s).
+- **Everyone except the storyteller** gets 1 extra point for each vote on
+  their card(s), even if they were skipped in `vote`.
 
 Points belong to the member, so they survive disconnects and returns
 (`onMemberReplaced` moves them to the new id). A newcomer starts at 0.
@@ -126,20 +137,23 @@ type MeseloState = {
   offline: PlayerId[];                // from onPresenceChange
   hands: Record<PlayerId, number[]>;
   scores: Record<PlayerId, number>;
-  round: number;                      // 1, 2, ...
-  storyteller: PlayerId | null;       // null until a round can start
+  round: number;                      // rounds started so far
+  storyteller: PlayerId | null;       // the last one while waiting; null before the first
   phase: Phase;
 };
 
+// clue, submit, vote and reveal also carry the round's
+// players: PlayerId[] and perPlayer: 1 | 2
 type Phase =
-  | { name: "clue"; players: PlayerId[]; perPlayer: 1 | 2 }
-  | { name: "submit"; players: PlayerId[]; perPlayer: 1 | 2; clue: string | null;
+  | { name: "waiting" }
+  | { name: "clue" }
+  | { name: "submit"; clue: string | null;
       story: number;                              // the storyteller's card
-      submitted: Record<PlayerId, number[]> }
-  | { name: "vote"; players: PlayerId[]; clue: string | null;
+      submitted: Record<PlayerId, number[]> }     // still in the hands
+  | { name: "vote"; clue: string | null;
       table: { card: number; owner: PlayerId }[]; // shuffled
       votes: Record<PlayerId, number> }           // player -> table slot
-  | { name: "reveal"; players: PlayerId[]; clue: string | null;
+  | { name: "reveal"; clue: string | null;
       table: { card: number; owner: PlayerId }[];
       votes: Record<PlayerId, number>;
       gained: Record<PlayerId, number> };
@@ -159,7 +173,7 @@ cards nor other players' votes (players are friends: hidden, not protected).
 | `{ type: "submit", cards }` | `submit` | a round player, not the storyteller | `perPlayer` cards from their hand; may be changed until the phase ends |
 | `{ type: "vote", slot }` | `vote` | a round player, not the storyteller | a slot that is not their own card; may be changed until the phase ends |
 | `{ type: "skip", player }` | `clue`, `submit`, `vote` | storyteller, host, or any round player | see *Skipping a player* |
-| `{ type: "next" }` | `reveal` | anyone seated | discards the table, tops up hands, next storyteller → `clue` |
+| `{ type: "next" }` | `reveal` | anyone seated | discards the table, tops up hands, next storyteller → `clue` (or `waiting`) |
 
 Anything else is rejected with a reason the sender's screen shows ("It is not
 your turn", "That card is not in your hand", ...).
@@ -168,15 +182,15 @@ your turn", "That card is not in your hand", ...).
 
 | Hook | Mesélő does |
 |---|---|
-| `setup(players, rng, settings)` | shuffles the deck, seats the players, deals 6 each, picks the first storyteller → `clue` |
-| `onMemberJoined` | appends a seat with 0 points and an empty hand (filled at the next round start); always seated |
-| `onMemberReplaced` | renames the player everywhere: seat, hand, score, storyteller, phase |
+| `setup(players, rng, settings)` | shuffles the deck, seats the players, picks a random first storyteller, deals 6 each → `clue` |
+| `onMemberJoined` | appends a seat with 0 points and an empty hand (filled at their first round); always seated |
+| `onMemberReplaced` | renames the player everywhere: seat, hand, score, storyteller, phase; they are online |
 | `onPresenceChange` | records it in `offline` (used to pick the next round's players and to allow skipping); skips no one |
 | `onSeatChange` | observer: skipped if the phase waits for them, not dealt into later rounds; seated again: plays from the next round |
+| `onMemberRemoved` | takes them out of the round, discards their hand, drops seat and score |
 
-None of the hooks needs randomness: dealing and reshuffling happen in `setup`
-and `next`, which get the host's `rng`. The `GameDefinition` interface gains
-one hook, `onSeatChange`, for observers.
+Every hook gets the context `{ rng, host }`: a hook may start a round from
+`waiting`, which deals and may reshuffle, and `skip` needs to know the host.
 
 ## Decided
 
@@ -184,7 +198,6 @@ one hook, `onSeatChange`, for observers.
   reshuffled when the draw pile runs out.
 - **Changing your mind:** a submission or vote can be changed until the last
   player acts, since the phase ends at that moment anyway.
-
 - **Three players:** each player submits two cards, hands stay at 6.
 - **Observers and AFK players:** the host can make anyone an observer; the
   storyteller (and the host) can skip an online player who does not act.

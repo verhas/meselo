@@ -40,7 +40,9 @@ export type SessionIntent =
   /** Host only. */
   | { type: "deny"; player: PlayerId }
   /** Host only. */
-  | { type: "remove"; player: PlayerId };
+  | { type: "remove"; player: PlayerId }
+  /** Host only. `false` makes the member an observer, `true` a player again. */
+  | { type: "seat"; player: PlayerId; seated: boolean };
 
 export type IntentBody =
   | { scope: "session"; body: SessionIntent }

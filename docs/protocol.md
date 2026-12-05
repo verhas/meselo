@@ -288,10 +288,14 @@ them to the game's `GameDefinition` (see [game-api.md](game-api.md)):
 |---|---|
 | `configure` intent | `checkSettings(settings)` |
 | `start` intent | `setup(seatedPlayers, rng, settings)` |
-| game intent | `applyIntent(game, player, body, rng)` |
-| member joins during `playing` | `onMemberJoined(game, player)` |
-| presence changes during `playing` | `onPresenceChange(game, player, online)` |
-| `seat` intent during `playing` | `onSeatChange(game, player, seated)` |
+| game intent | `applyIntent(game, player, body, ctx)` |
+| member joins during `playing` | `onMemberJoined(game, player, ctx)` |
+| `admit` with `as` during `playing` | `onMemberReplaced(game, as, player, ctx)` |
+| presence changes during `playing` | `onPresenceChange(game, player, online, ctx)` |
+| `seat` intent during `playing` | `onSeatChange(game, player, seated, ctx)` |
+| `remove` intent during `playing` | `onMemberRemoved(game, player, ctx)` |
+
+`ctx` is `{ rng, host }`, built by the host that applies the change.
 
 Game-specific design (state shape, intents, phases) goes under
 `games/<game>/docs/`.

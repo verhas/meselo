@@ -7,13 +7,15 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "tsc -p ."
+    "check": "tsc -p .",
+    "test": "vitest run"
   },
   "dependencies": {
     "parlor": "*"
   },
   "devDependencies": {
     "typescript": "^7.0.2",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

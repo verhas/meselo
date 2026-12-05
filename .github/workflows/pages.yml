@@ -25,6 +25,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: npm test
       - run: npm run build
       - run: npm run build -w tools/broker-test
       - run: cp -r tools/broker-test/dist games/meselo/dist/broker-test
