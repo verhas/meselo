@@ -153,10 +153,16 @@ Session intents:
 | `admit` host | `player`, `as?` | moves `player` from `pending` to `members`; with `as`, it takes over the offline member `as` instead (returning player on a new device) |
 | `deny` host | `player` | drops `player` from `pending` |
 | `remove` host | `player` | removes a member |
+| `seat` host | `player`, `seated` | makes a member a player (`true`) or an observer (`false`); during `playing` the game is told through `game.onSeatChange` |
 
 The host is whoever holds the role at the moment, including a member who took
 over (7.3). Intents from non-members are ignored, except that a pending member
 may `rename`. Game intents are validated by `game.applyIntent`.
+
+An **observer** (`seated: false`) stays a member: they receive every state and
+see the game as it is shown to everyone, but hold no cards and take no part.
+The host can seat them again; what they had before (e.g. points) is up to the
+game.
 
 ### 5.4 `reject` (topic `msg`)
 
@@ -285,6 +291,7 @@ them to the game's `GameDefinition` (see [game-api.md](game-api.md)):
 | game intent | `applyIntent(game, player, body, rng)` |
 | member joins during `playing` | `onMemberJoined(game, player)` |
 | presence changes during `playing` | `onPresenceChange(game, player, online)` |
+| `seat` intent during `playing` | `onSeatChange(game, player, seated)` |
 
 Game-specific design (state shape, intents, phases) goes under
 `games/<game>/docs/`.

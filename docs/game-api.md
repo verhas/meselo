@@ -15,6 +15,8 @@ pure functions:
   over everything of `from` (a returning player on a new device)
 - `onPresenceChange(state, player, online)` → new state (e.g. skip an offline
   storyteller)
+- `onSeatChange(state, player, seated)` → new state after the host made a
+  member an observer or a player again
 
 The functions must be **pure**: they only return a new state. Randomness comes
 from `rng`, which the host supplies. The game state must be plain JSON, since
