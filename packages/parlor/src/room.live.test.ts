@@ -41,7 +41,7 @@ describe.skipIf(!live)("live brokers", () => {
       const t0 = Date.now();
       const host = await Room.open({ game, name: "Host", brokers: [broker], storage: storage() });
       await until(host, (r) => r.isHost);
-      const guest = await Room.open({ game, name: "Guest", link: host.link, storage: storage() });
+      const guest = await Room.open({ game, name: "Guest", code: host.code, storage: storage() });
       await until(host, (r) => r.state!.pending.length === 1);
       host.session({ type: "admit", player: guest.self });
       await until(guest, (r) => r.status === "member");

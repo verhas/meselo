@@ -1,10 +1,12 @@
 # Mesélő
 
 A storytelling and guessing party game for friends who are already together on
-a video or voice call. Everyone opens the same link in a browser; one player
-gives a clue for a picture card, the others try to match it.
+a video or voice call. One player creates a room at
+<https://verhas.github.io/meselo/> and reads out or sends the room code; the
+others open the same page and type it in. A storyteller gives a clue for a
+picture card, the others try to match it.
 
-No accounts, no server, no scores: the game is a static web page, and the
+No accounts, no server, nothing stored: the game is a static web page, and the
 browsers talk to each other through a public relay.
 
 ## Repository layout
@@ -25,7 +27,11 @@ npm install
 npm run dev      # local dev server for games/meselo
 npm run build    # static build into games/meselo/dist
 npm run check    # type-check all workspaces
+npm test         # unit tests (PARLOR_LIVE=1 in packages/parlor: also against the public brokers)
 ```
+
+To play several seats in one browser, add `?as=2`, `?as=3`, ... to the URL in
+each tab: tabs share `localStorage`, so without it they are the same player.
 
 ## Licenses
 

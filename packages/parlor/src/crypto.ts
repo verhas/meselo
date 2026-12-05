@@ -19,31 +19,31 @@ export function randomBase64Url(bytes: number): string {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(bytes)));
 }
 
-/** A new room secret: 16 random bytes, base64url (22 characters). */
-export function newSecret(): string {
-  return randomBase64Url(16);
-}
-
 export type RoomKeys = {
   /** The only thing the broker sees; reveals nothing about the key. */
   topicId: string;
   key: CryptoKey;
 };
 
-export async function deriveRoomKeys(secret: string): Promise<RoomKeys> {
-  const raw = fromBase64Url(secret);
-  const hash = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", concat(enc.encode("parlor-topic:"), raw)),
+/**
+ * PBKDF2 rounds. A room code has only 55 random bits, so deriving must be
+ * slow: guessing codes offline from topic ids seen on the public broker then
+ * costs 2^55 × this many hashes. About 0.1 s for a member.
+ */
+export const KDF_ROUNDS = 200_000;
+
+/** Topic id and key of a normalized room code (link.ts). */
+export async function deriveRoomKeys(code: string): Promise<RoomKeys> {
+  const material = await crypto.subtle.importKey("raw", enc.encode(code), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt: enc.encode("parlor-room-v1"), iterations: KDF_ROUNDS },
+      material,
+      384,
+    ),
   );
-  const ikm = await crypto.subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: enc.encode("parlor-key") },
-    ikm,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
-  return { topicId: toBase64Url(hash).slice(0, 16), key };
+  const key = await crypto.subtle.importKey("raw", bits.slice(16), "AES-GCM", false, ["encrypt", "decrypt"]);
+  return { topicId: toBase64Url(bits.slice(0, 12)), key };
 }
 
 /** IV (12 random bytes) ‖ AES-GCM ciphertext of the JSON. */

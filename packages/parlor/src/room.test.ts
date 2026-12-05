@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { deriveRoomKeys, newSecret, seal, unseal } from "./crypto";
+import { deriveRoomKeys, seal, unseal } from "./crypto";
 import type { GameDefinition } from "./game";
-import { formatRoomLink, parseRoomLink } from "./link";
+import { formatRoomCode, newRoomCode, normalizeRoomCode } from "./link";
 import { MemoryHub, type MemoryTransport } from "./memory";
-import { Room, type KeyValueStore, type RoomStatus } from "./room";
+import { Room, RoomError, type KeyValueStore, type RoomStatus } from "./room";
 import { supersedes } from "./session";
 import type { Broker } from "./brokers";
 import type { RoomState } from "./protocol";
@@ -33,7 +33,7 @@ const counter: GameDefinition<Counter, { add: number }, { start: number }> = {
   onMemberRemoved: (s, p) => ({ ...s, players: s.players.filter((x) => x !== p) }),
 };
 
-const BROKER: Broker = { id: "memory", name: "memory", url: "memory:" };
+const BROKER: Broker = { id: "memory", code: "m", name: "memory", url: "memory:" };
 const timing = { helloWait: 80, takeoverStep: 80, resend: 100 };
 
 function storage(): KeyValueStore {
@@ -48,7 +48,7 @@ async function open(hub: MemoryHub, name: string, link?: string, store = storage
   const room = await Room.open({
     game: counter,
     name,
-    link,
+    code: link,
     storage: store,
     brokers: [BROKER],
     transport: () => (transport = hub.transport()),
@@ -87,7 +87,7 @@ async function roomOf(hub: MemoryHub, ...names: string[]): Promise<Client[]> {
   await status(host.room, "member");
   const clients = [host];
   for (const name of names.slice(1)) {
-    const c = await open(hub, name, host.room.link);
+    const c = await open(hub, name, host.room.code);
     await until(host.room, (r) => !!r.state?.pending.some((p) => p.id === c.room.self), `${name} pending`);
     host.room.session({ type: "admit", player: c.room.self });
     await status(c.room, "member");
@@ -96,23 +96,34 @@ async function roomOf(hub: MemoryHub, ...names: string[]): Promise<Client[]> {
   return clients;
 }
 
-describe("crypto and links", () => {
-  it("derives the same topic and key from the same secret", async () => {
-    const secret = newSecret();
-    const a = await deriveRoomKeys(secret);
-    const b = await deriveRoomKeys(secret);
+describe("room codes and crypto", () => {
+  it("derives the same topic and key from the same code", async () => {
+    const code = newRoomCode("m");
+    const a = await deriveRoomKeys(code);
+    const b = await deriveRoomKeys(code);
     expect(a.topicId).toBe(b.topicId);
     expect(a.topicId).toHaveLength(16);
     expect(await unseal(b.key, await seal(a.key, { hello: "világ" }))).toEqual({ hello: "világ" });
-    const other = await deriveRoomKeys(newSecret());
+    const other = await deriveRoomKeys(newRoomCode("m"));
     expect(await unseal(other.key, await seal(a.key, 1))).toBeUndefined();
   });
 
-  it("parses and formats room links", () => {
-    const secret = newSecret();
-    expect(parseRoomLink(`#mosquitto.${secret}`)).toEqual({ brokerId: "mosquitto", secret });
-    expect(formatRoomLink({ brokerId: "hivemq", secret })).toBe(`hivemq.${secret}`);
-    expect(parseRoomLink("#nonsense")).toBeNull();
+  it("reads codes the way people type and dictate them", () => {
+    const code = newRoomCode("h");
+    expect(code).toMatch(/^h[0-9a-hjkmnp-tv-z]{11}$/);
+    expect(normalizeRoomCode(formatRoomCode(code))).toBe(code);
+    expect(formatRoomCode("m7k2x9qd4tbn")).toBe("m7k2-x9qd-4tbn");
+    expect(normalizeRoomCode(" M7K2 X9QD 4TBN ")).toBe("m7k2x9qd4tbn");
+    expect(normalizeRoomCode("m7k2-x9qd-4tbO")).toBe("m7k2x9qd4tb0");
+    expect(normalizeRoomCode("mIk2-x9qd-4tbL")).toBe("m1k2x9qd4tb1");
+    expect(normalizeRoomCode("https://x.github.io/meselo/#m7k2-x9qd-4tbn")).toBe("m7k2x9qd4tbn");
+    expect(normalizeRoomCode("m7k2-x9qd")).toBeNull();
+    expect(normalizeRoomCode("m7k2-x9qd-4tbu")).toBeNull();
+  });
+
+  it("refuses a code that is not one", async () => {
+    await expect(Room.open({ game: counter, name: "A", code: "hello", storage: storage(), brokers: [BROKER] })).rejects.toBeInstanceOf(RoomError);
+    await expect(Room.open({ game: counter, name: "A", code: "x7k2-x9qd-4tbn", storage: storage(), brokers: [BROKER] })).rejects.toThrow(/not a room code/);
   });
 });
 
@@ -144,14 +155,14 @@ describe("room", () => {
     await status(room, "member");
     expect(room.isHost).toBe(true);
     expect(room.state?.members).toEqual([{ id: room.self, name: "Anna", online: true, seated: true }]);
-    expect(parseRoomLink(room.link)?.brokerId).toBe("memory");
+    expect(normalizeRoomCode(room.code)?.[0]).toBe("m");
     await room.leave();
   });
 
   it("admits, denies and runs a game with rejected intents", async () => {
     const hub = new MemoryHub();
     const [anna, ben] = await roomOf(hub, "Anna", "Ben");
-    const cleo = await open(hub, "Cleo", anna!.room.link);
+    const cleo = await open(hub, "Cleo", anna!.room.code);
     await status(cleo.room, "pending");
     anna!.room.session({ type: "deny", player: cleo.room.self });
     await status(cleo.room, "denied");
@@ -179,7 +190,7 @@ describe("room", () => {
     const id = ben!.room.self;
     ben!.transport.drop();
     await until(anna!.room, (r) => r.state!.members.find((m) => m.id === id)?.online === false, "Ben offline");
-    const again = await open(hub, "Ben", anna!.room.link, ben!.store);
+    const again = await open(hub, "Ben", anna!.room.code, ben!.store);
     expect(again.room.self).toBe(id);
     await status(again.room, "member");
     await until(anna!.room, (r) => r.state!.members.find((m) => m.id === id)?.online === true, "Ben online");
@@ -206,7 +217,7 @@ describe("room", () => {
     await until(cleo!.room, (r) => (r.state?.game as Counter).total === 7, "total 7");
 
     // The old host comes back as an ordinary member.
-    const back = await open(hub, "Anna", anna!.room.link, anna!.store);
+    const back = await open(hub, "Anna", anna!.room.code, anna!.store);
     await status(back.room, "member");
     await until(ben!.room, (r) => r.state!.members[0]!.online, "Anna online");
     expect(back.room.isHost).toBe(false);
@@ -229,7 +240,7 @@ describe("room", () => {
     const [anna] = await roomOf(hub, "Anna");
     await sleep(30); // let the state reach the relay
     anna!.transport.drop(); // no clean leave, so the retained state stays
-    const late = await open(hub, "Dan", anna!.room.link);
+    const late = await open(hub, "Dan", anna!.room.code);
     await status(late.room, "member");
     expect(late.room.isHost).toBe(true);
     expect(late.room.state!.epoch).toBe(2);
@@ -245,7 +256,7 @@ describe("room", () => {
     const oldId = ben!.room.self;
     ben!.transport.drop();
     await until(anna!.room, (r) => r.state!.members[1]!.online === false, "Ben offline");
-    const phone = await open(hub, "Ben", anna!.room.link);
+    const phone = await open(hub, "Ben", anna!.room.code);
     await until(anna!.room, (r) => r.state!.pending.length === 1, "pending");
     anna!.room.session({ type: "admit", player: phone.room.self, as: oldId });
     await status(phone.room, "member");
@@ -272,7 +283,7 @@ describe("room", () => {
   it("clears the room when the last member leaves cleanly", async () => {
     const hub = new MemoryHub();
     const [anna] = await roomOf(hub, "Anna");
-    const link = anna!.room.link;
+    const link = anna!.room.code;
     await anna!.room.leave();
     const late = await open(hub, "Dan", link);
     await status(late.room, "member");
@@ -288,7 +299,7 @@ describe("room", () => {
       game: counter,
       name: "Anna",
       storage: storage(),
-      brokers: [BROKER, { ...BROKER, id: "second" }],
+      brokers: [BROKER, { ...BROKER, id: "second", code: "h" }],
       transport: (b) => (b.id === "memory" ? down : up).transport(),
       timing,
     });

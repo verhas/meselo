@@ -21,29 +21,40 @@ disappearance with an MQTT *Last Will*. When the host disappears, the next
 online member in join order becomes host and continues from the last published
 state. Everything on the wire is encrypted with a key only the members know.
 
-## 2. Room secret, topics and encryption
+## 2. Room code, topics and encryption
 
-### 2.1 Room link
+### 2.1 Room code
 
 ```
-https://<user>.github.io/meselo/#<brokerId>.<secret>
+m7k2-x9qd-4tbn                      shown, read out, typed
+https://<user>.github.io/meselo/#m7k2-x9qd-4tbn   the same as a link
 ```
 
-`brokerId` names a broker from the client's built-in list (e.g. `hivemq`); the
-whole room uses that broker. The room creator picks the first broker in the
-list it can reach, so if a broker is down, a newly created room automatically
-uses the next one. Broker ids are never reused for a different server.
+The creator gets a **room code** and passes it to the others outside the game
+(chat, or read out on the call); they type or paste it to join. 12 characters
+of Crockford's base32 alphabet (`0-9a-z` without `i l o u`), shown in groups of
+four. Reading is forgiving: case, spaces and dashes do not matter, `i` and `l`
+count as `1`, `o` as `0`, and a whole link is accepted too.
 
-`secret` is 16 random bytes, base64url without padding (22 characters). It is
-in the URL fragment, so it never reaches GitHub or the broker. Everything else
-is derived from it:
+- The **first character** names the broker from the client's built-in list
+  (`m` Mosquitto, `h` HiveMQ, `e` EMQX); the whole room uses it. The creator
+  picks the first broker it can reach, so if one is down, a new room uses the
+  next. A broker's letter is never reused for a different server.
+- The **other 11** are random: 55 bits.
+
+In a link the code is in the URL fragment, so it never reaches GitHub or the
+broker. Everything else is derived from the normalized code (lowercase, no
+dashes):
 
 | Value | Derivation |
 |---|---|
-| `roomTopicId` | first 16 chars of base64url(SHA-256(`"parlor-topic:" ‖ secret`)) |
-| `key` | HKDF-SHA-256(ikm = secret, salt = empty, info = `"parlor-key"`), 256-bit AES-GCM key |
+| 48 bytes | PBKDF2-SHA-256(code, salt `"parlor-room-v1"`, 200 000 rounds) |
+| `roomTopicId` | base64url of bytes 0–11 (16 characters) |
+| `key` | bytes 16–47, AES-GCM-256 |
 
-The broker sees only `roomTopicId`, which reveals nothing about the key.
+The broker sees only `roomTopicId`. 55 bits are few enough to dictate but would
+be guessable from a topic id with a fast hash; the 200 000 rounds (about 0.1 s
+for a member) make trying all codes cost about 2^72 hashes.
 
 ### 2.2 Topics
 
@@ -202,12 +213,12 @@ by the next one, and any member can take over as host from it.
 
 ### 6.1 Creating a room
 
-A visitor with no room link generates a secret, connects to the first broker
-in the list that answers, and publishes `state` at once (nobody else can know
-a fresh secret): itself as host and only member, phase `lobby`, and `settings`
+A visitor with no room code connects to the first broker in the list that
+answers, with a new random code for it, and publishes `state` at once (nobody else can know
+a fresh code): itself as host and only member, phase `lobby`, and `settings`
 from `game.defaultSettings()`, at `epoch 1`.
 
-A visitor with a link sends `hello` and waits 3 s. On silence it creates the
+A visitor with a code sends `hello` and waits 3 s. On silence it creates the
 room the same way, but with an `epoch` one higher than any retained leftover
 state it received, so that every later visitor prefers the new room.
 

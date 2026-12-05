@@ -2,9 +2,9 @@
 // state, sends intents, and acts as host when it is one (docs/protocol.md).
 
 import type { GameContext, PlayerId, Rng } from "./game";
-import { BROKERS, findBroker, type Broker } from "./brokers";
-import { deriveRoomKeys, newSecret, randomBase64Url, seal, unseal } from "./crypto";
-import { formatRoomLink, parseRoomLink } from "./link";
+import { BROKERS, brokerOfCode, type Broker } from "./brokers";
+import { deriveRoomKeys, randomBase64Url, seal, unseal } from "./crypto";
+import { formatRoomCode, newRoomCode, normalizeRoomCode } from "./link";
 import { MqttTransport } from "./mqtt";
 import {
   PROTOCOL_VERSION,
@@ -19,7 +19,7 @@ import {
 } from "./protocol";
 import * as session from "./session";
 import type { AnyGame } from "./session";
-import type { ConnectOptions, Transport } from "./transport";
+import type { Transport } from "./transport";
 
 export type RoomStatus =
   /** Waiting for the host's answer. */
@@ -53,8 +53,8 @@ export type RoomOptions = {
   game: AnyGame;
   /** The user's name, at most 24 characters. */
   name: string;
-  /** A room link (location hash, "#" optional) to join; omit to create a new room. */
-  link?: string;
+  /** The room code to join, as typed (a link works too); omit to create a new room. */
+  code?: string;
   /** Where the player id lives between visits; default localStorage. */
   storage?: KeyValueStore;
   brokers?: readonly Broker[];
@@ -75,27 +75,17 @@ function defaultStorage(): KeyValueStore {
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) };
 }
 
-/** Connects to the first broker in `brokers` that answers. */
-export async function connectFirst(
-  brokers: readonly Broker[],
-  make: (broker: Broker) => Transport,
-  options: ConnectOptions,
-): Promise<{ broker: Broker; transport: Transport }> {
-  const errors: string[] = [];
-  for (const broker of brokers) {
-    const transport = make(broker);
-    try {
-      await transport.connect(options);
-      return { broker, transport };
-    } catch (e) {
-      errors.push((e as Error).message);
-    }
+/** Why a room could not be opened; `message` is fit for the user. */
+export class RoomError extends Error {
+  constructor(
+    readonly kind: "bad-code" | "unreachable",
+    message: string,
+  ) {
+    super(message);
   }
-  throw new Error(`No relay could be reached (${errors.join("; ")})`);
 }
 
 export class Room {
-  private _link = "";
   private transport!: Transport;
   private _broker!: Broker;
   private _state: RoomState | null = null;
@@ -118,6 +108,8 @@ export class Room {
   private readonly rejectListeners = new Set<(r: Rejection) => void>();
 
   private constructor(
+    private readonly roomCode: string,
+    private readonly topicId: string,
     private readonly game: AnyGame,
     private name: string,
     readonly self: PlayerId,
@@ -133,16 +125,42 @@ export class Room {
   static async open(options: RoomOptions): Promise<Room> {
     const brokers = options.brokers ?? BROKERS;
     const make = options.transport ?? ((b: Broker) => new MqttTransport(b));
-    const parsed = options.link ? parseRoomLink(options.link) : null;
-    if (options.link && !parsed) throw new Error("This is not a room link");
-    const secret = parsed?.secret ?? newSecret();
-    const keys = await deriveRoomKeys(secret);
+    if (options.code !== undefined) {
+      const code = normalizeRoomCode(options.code);
+      const broker = code ? brokerOfCode(code, brokers) : undefined;
+      if (!code || !broker) throw new RoomError("bad-code", "That is not a room code. It looks like m7k2-x9qd-4tbn.");
+      const room = await Room.prepare(options, code);
+      try {
+        await room.connectTo(make(broker), broker);
+      } catch (e) {
+        throw new RoomError("unreachable", `Cannot reach the relay of this room (${(e as Error).message})`);
+      }
+      room.start(false);
+      return room;
+    }
+    const errors: string[] = [];
+    for (const broker of brokers) {
+      const room = await Room.prepare(options, newRoomCode(broker.code));
+      try {
+        await room.connectTo(make(broker), broker);
+        room.start(true);
+        return room;
+      } catch (e) {
+        errors.push((e as Error).message);
+      }
+    }
+    throw new RoomError("unreachable", `No relay could be reached (${errors.join("; ")})`);
+  }
+
+  private static async prepare(options: RoomOptions, code: string): Promise<Room> {
+    const keys = await deriveRoomKeys(code);
     const storage = options.storage ?? defaultStorage();
     const idKey = `parlor:${keys.topicId}:id`;
     const self = storage.getItem(idKey) ?? randomBase64Url(8);
     storage.setItem(idKey, self);
-
-    const room = new Room(
+    return new Room(
+      code,
+      keys.topicId,
       options.game,
       session.cleanName(options.name) ?? "?",
       self,
@@ -152,35 +170,26 @@ export class Room {
       { ...DEFAULT_TIMING, ...options.timing },
       options.rng ?? cryptoRng,
     );
+  }
 
-    const will = await seal(keys.key, room.envelope("presence", { status: "offline" }, 0));
-    const connect: ConnectOptions = {
-      roomTopicId: keys.topicId,
-      clientId: `${self}-${randomBase64Url(3)}`,
-      will: { topic: Topics.presence(self), payload: will },
-      onConnect: () => room.onConnected(),
-      onDisconnect: () => room.onDisconnected(),
-    };
-    let broker: Broker;
-    let transport: Transport;
-    if (parsed) {
-      const b = findBroker(parsed.brokerId, brokers);
-      if (!b) throw new Error(`Unknown relay "${parsed.brokerId}"; reload the page to get the latest version`);
-      broker = b;
-      transport = make(b);
-      await transport.connect(connect);
-    } else {
-      ({ broker, transport } = await connectFirst(brokers, make, connect));
-    }
-    room.start(transport, broker, !parsed, secret);
-    return room;
+  private async connectTo(transport: Transport, broker: Broker) {
+    const will = await seal(this.key, this.envelope("presence", { status: "offline" }, 0));
+    await transport.connect({
+      roomTopicId: this.topicId,
+      clientId: `${this.self}-${randomBase64Url(3)}`,
+      will: { topic: Topics.presence(this.self), payload: will },
+      onConnect: () => this.onConnected(),
+      onDisconnect: () => this.onDisconnected(),
+    });
+    this.transport = transport;
+    this._broker = broker;
   }
 
   // ------------------------------------------------------------ public API
 
-  /** The room link to share, without "#": put it in the page URL's fragment. */
-  get link(): string {
-    return this._link;
+  /** The room code to share, e.g. "m7k2-x9qd-4tbn"; also the page URL's fragment. */
+  get code(): string {
+    return formatRoomCode(this.roomCode);
   }
 
   get state(): RoomState | null {
@@ -243,11 +252,8 @@ export class Room {
 
   // ------------------------------------------------------------ start-up
 
-  private start(transport: Transport, broker: Broker, fresh: boolean, secret: string) {
-    this.transport = transport;
-    this._broker = broker;
-    this._link = formatRoomLink({ brokerId: broker.id, secret });
-    transport.subscribe("#", (topic, payload, retained) => {
+  private start(fresh: boolean) {
+    this.transport.subscribe("#", (topic, payload, retained) => {
       this.inbox = this.inbox
         .then(() => this.receive(topic, payload, retained))
         .catch((e) => console.error("parlor:", e));

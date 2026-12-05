@@ -1,0 +1,213 @@
+// Inside a room: the joining states, the lobby, member management, and the
+// game screen when the game runs.
+
+import type { Member, Room } from "parlor";
+import type { App } from "../main";
+import { decks, findDeck } from "../decks";
+import { meselo, type MeseloSettings } from "../rules";
+import { cardImage } from "./cards";
+import { gameView } from "./game";
+import { cls, h } from "./h";
+
+export function roomView(app: App, room: Room): HTMLElement {
+  const s = room.state;
+  const back = h("button", { onclick: () => app.leave() }, "Back to the start");
+  switch (room.status) {
+    case "joining":
+      return notice("Connecting to the room…", "If nothing happens, check the room code.", back);
+    case "pending":
+      return notice("Waiting for the host to let you in…", `The host sees your name, ${app.name}.`, back);
+    case "denied":
+      return notice("The host did not let you in.", null, back);
+    case "removed":
+      return notice("The host removed you from the room.", null, back);
+    case "incompatible":
+      return notice(
+        "This room plays another version of Mesélő.",
+        "Reload the page to get the latest version.",
+        h("button", { class: "primary", onclick: () => location.reload() }, "Reload"),
+      );
+    case "left":
+      return notice("You left the room.", null, back);
+  }
+  if (!s) return notice("Connecting…", null, back);
+  return h(
+    "div",
+    { class: "room" },
+    !room.connected && h("div", { class: "banner warn" }, "Connection lost, reconnecting…"),
+    s.phase === "lobby" ? lobbyView(app, room) : gameView(app, room),
+    app.zoom && zoomView(app),
+  );
+}
+
+function notice(title: string, text: string | null, action: HTMLElement): HTMLElement {
+  return h("main", { class: "notice" }, h("h1", null, "Mesélő"), h("h2", null, title), text && h("p", null, text), action);
+}
+
+// ---------------------------------------------------------------- lobby
+
+function lobbyView(app: App, room: Room): HTMLElement {
+  const s = room.state!;
+  const settings = s.settings as MeseloSettings;
+  const ready = s.members.filter((m) => m.seated && m.online).length;
+  const enough = ready >= meselo.minPlayers;
+  return h(
+    "main",
+    { class: "lobby" },
+    h("header", { class: "top" }, h("h1", null, "Mesélő"), h("button", { class: "quiet", onclick: () => app.leave() }, "Leave")),
+    codeBox(app, room, room.isHost),
+    membersPanel(app, room),
+    h(
+      "section",
+      { class: "panel" },
+      h("h2", null, "Card set"),
+      room.isHost
+        ? h(
+            "select",
+            {
+              onchange: (e: Event) =>
+                room.session({ type: "configure", settings: { deck: (e.target as HTMLSelectElement).value } }),
+            },
+            decks.map((d) => h("option", { value: d.id, selected: d.id === settings.deck }, `${d.name} (${d.cards} cards)`)),
+          )
+        : h("p", null, findDeck(settings.deck)?.name ?? settings.deck, h("span", { class: "hint" }, " (the host chooses)")),
+    ),
+    h(
+      "section",
+      { class: "start" },
+      h("button", { class: "primary big", disabled: !enough, onclick: () => room.session({ type: "start" }) }, "Start the game"),
+      h(
+        "p",
+        { class: "hint" },
+        enough
+          ? `${ready} players. Anyone can start; people can still join during the game.`
+          : `A game needs at least ${meselo.minPlayers} players online; ${ready} so far.`,
+      ),
+    ),
+  );
+}
+
+export function codeBox(app: App, room: Room, explain: boolean): HTMLElement {
+  const link = `${location.origin}${location.pathname}#${room.code}`;
+  const copy = (text: string, what: string) =>
+    navigator.clipboard.writeText(text).then(
+      () => app.notify(`${what} copied`),
+      () => app.notify(`Copying failed; select the ${what.toLowerCase()} by hand`),
+    );
+  return h(
+    "section",
+    { class: "panel code-box" },
+    h("h2", null, "Room code"),
+    h("p", { class: "code" }, room.code),
+    h(
+      "div",
+      { class: "row" },
+      h("button", { onclick: () => copy(room.code, "Room code") }, "Copy code"),
+      h("button", { class: "quiet", onclick: () => copy(link, "Link") }, "Copy link"),
+    ),
+    explain &&
+      h("p", { class: "hint" }, "Send the code to the others by chat or read it out on the call. They open this page and type it in."),
+  );
+}
+
+// ---------------------------------------------------------------- members
+
+/** Who is here; the host lets people in, makes observers and removes. */
+export function membersPanel(app: App, room: Room): HTMLElement {
+  const s = room.state!;
+  const host = room.isHost;
+  const offline = s.members.filter((m) => !m.online);
+  return h(
+    "section",
+    { class: "panel members" },
+    h("h2", null, "People"),
+    s.pending.length > 0 &&
+      h(
+        "ul",
+        { class: "pending" },
+        s.pending.map((p) =>
+          h(
+            "li",
+            null,
+            h("span", { class: "name" }, p.name),
+            host
+              ? h(
+                  "span",
+                  { class: "actions" },
+                  h("button", { class: "primary", onclick: () => room.session({ type: "admit", player: p.id }) }, "Let in"),
+                  offline.length > 0 &&
+                    h(
+                      "select",
+                      {
+                        "aria-label": "Let in as a returning player",
+                        onchange: (e: Event) => {
+                          const as = (e.target as HTMLSelectElement).value;
+                          if (as) room.session({ type: "admit", player: p.id, as });
+                        },
+                      },
+                      h("option", { value: "" }, "Let in as…"),
+                      offline.map((m) => h("option", { value: m.id }, `${m.name} (returning)`)),
+                    ),
+                  h("button", { class: "quiet", onclick: () => room.session({ type: "deny", player: p.id }) }, "Deny"),
+                )
+              : h("span", { class: "hint" }, " wants to join; the host lets them in"),
+          ),
+        ),
+      ),
+    h(
+      "ul",
+      null,
+      s.members.map((m) => memberRow(app, room, m)),
+    ),
+  );
+}
+
+function memberRow(app: App, room: Room, m: Member): HTMLElement {
+  const s = room.state!;
+  const me = m.id === room.self;
+  return h(
+    "li",
+    { class: cls(!m.online && "offline") },
+    h("span", { class: cls("dot", m.online && "on"), title: m.online ? "online" : "offline" }),
+    me
+      ? h("input", {
+          "data-key": "rename",
+          class: "rename",
+          value: m.name,
+          maxLength: 24,
+          "aria-label": "Your name",
+          onchange: (e: Event) => {
+            const name = (e.target as HTMLInputElement).value;
+            app.setName(name);
+            room.session({ type: "rename", name });
+          },
+        })
+      : h("span", { class: "name" }, m.name),
+    m.id === s.host && h("span", { class: "tag" }, "host"),
+    !m.seated && h("span", { class: "tag" }, "observer"),
+    !m.online && h("span", { class: "tag" }, "offline"),
+    room.isHost &&
+      h(
+        "span",
+        { class: "actions" },
+        h(
+          "button",
+          { class: "quiet", onclick: () => room.session({ type: "seat", player: m.id, seated: !m.seated }) },
+          m.seated ? "Make observer" : "Make player",
+        ),
+        !me && h("button", { class: "quiet", onclick: () => room.session({ type: "remove", player: m.id }) }, "Remove"),
+      ),
+  );
+}
+
+// ---------------------------------------------------------------- zoom
+
+
+function zoomView(app: App): HTMLElement {
+  const z = app.zoom!;
+  const close = () => {
+    app.zoom = null;
+    app.render();
+  };
+  return h("div", { class: "zoom", role: "dialog", onclick: close }, cardImage(z.deck, z.card, true));
+}
