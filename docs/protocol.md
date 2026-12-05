@@ -1,12 +1,15 @@
 # Session protocol
 
-Status: draft v1, 2026-12-04
+Status: v1, implemented in `packages/parlor`, 2026-12-05
 
 This is the game-independent part of the protocol, implemented by `parlor`.
 Every game built on `parlor` uses it unchanged. Game-specific messages travel
 inside it as opaque payloads (see [Game layer](#game-layer)).
 
-TypeScript definitions: `packages/parlor/src/protocol.ts`.
+TypeScript definitions: `packages/parlor/src/protocol.ts`. Implementation:
+`crypto.ts` and `link.ts` (§2), `mqtt.ts` (transport), `session.ts` (the
+host's rules, pure functions), `room.ts` (a member: joining, hosting,
+takeover, resending). `memory.ts` is an in-memory relay for tests.
 
 ## 1. Model in one paragraph
 
@@ -199,10 +202,14 @@ by the next one, and any member can take over as host from it.
 
 ### 6.1 Creating a room
 
-The first visitor generates a secret (if the URL has none), connects, sends
-`hello`, waits 3 s, and on silence publishes `state` with `epoch 1, rev 1`,
-itself as host and only member, phase `lobby`, and `settings` from
-`game.defaultSettings()`.
+A visitor with no room link generates a secret, connects to the first broker
+in the list that answers, and publishes `state` at once (nobody else can know
+a fresh secret): itself as host and only member, phase `lobby`, and `settings`
+from `game.defaultSettings()`, at `epoch 1`.
+
+A visitor with a link sends `hello` and waits 3 s. On silence it creates the
+room the same way, but with an `epoch` one higher than any retained leftover
+state it received, so that every later visitor prefers the new room.
 
 ### 6.2 Joining
 
@@ -258,7 +265,10 @@ ignored as described in 5.2.
 A member keeps the state with the highest `(epoch, rev)`. Two states with the
 same `epoch` but different `host` can appear briefly during a takeover race;
 then the host that comes earlier in `members` wins, and the other one steps
-down (it stops publishing and becomes a normal member).
+down (it stops publishing and becomes a normal member). A member judges this by
+the position of each host in both states' `members`, taking the earlier one,
+so both sides reach the same verdict; when that ties (two visitors created the
+room at the same moment), the smaller `playerId` wins.
 
 ### 7.3 Host takeover
 
