@@ -82,6 +82,22 @@ export class MemoryTransport implements Transport {
     this.options?.onDisconnect?.();
   }
 
+  /** Simulates the relay connection coming back, with subscriptions and retained messages. */
+  restore(): void {
+    if (this.connected || !this.options) return;
+    this.connected = true;
+    this.hub.attach(this);
+    for (const [t, p] of this.hub.retainedFor(this.prefix)) this.deliver(t, p, true);
+    const options = this.options;
+    setTimeout(() => options.onConnect?.(), 0);
+  }
+
+  /** Simulates a relay that publishes the will after the client is already back. */
+  lateWill(): void {
+    const will = this.options?.will;
+    if (will) this.hub.publish(this.prefix + will.topic, will.payload, false);
+  }
+
   /** @internal */
   deliver(topic: string, payload: Uint8Array, retained: boolean) {
     if (!this.connected || !topic.startsWith(this.prefix)) return;

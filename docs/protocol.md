@@ -92,12 +92,14 @@ version, or noise).
 ## 3. Identity
 
 - **playerId**: 8 random bytes, base64url. Created on first visit to a room and
-  kept in `localStorage` under the room's `roomTopicId`, so a reload, a closed
-  and reopened tab, or a return after a lunch break rejoins as the same member.
-  A different browser or device is a new `playerId`; the host can still match
-  it to the returning member when admitting (5.3, `admit`).
-- **name**: chosen by the user, at most 24 characters, kept in `localStorage`
-  as the default for the next room.
+  kept under the room's `roomTopicId` in the store the app gives the room
+  (`localStorage` by default). Mesélő gives each player in each tab its own
+  store in `sessionStorage`, so two tabs are two players and a reload rejoins
+  as the same member. A closed tab, another browser or another device is a new
+  `playerId`; the host can still match it to the returning member when
+  admitting (5.3, `admit`).
+- **name**: chosen by the user, at most 24 characters. Mesélő offers the last
+  name typed in the browser as a default.
 
 ## 4. Envelope
 
@@ -224,14 +226,20 @@ state it received, so that every later visitor prefers the new room.
 
 ### 6.2 Joining
 
-A `hello` from an unknown `playerId` puts it in `pending`. The host's screen
+A `hello` from an unknown `playerId` whose name matches an offline member
+(ignoring case and surrounding spaces) is that member coming back from a new
+tab or device: the host lets them in at once in their place, as with
+`admit`/`as` below. A name is not a secret, but the room code is, and parlor
+does nothing against cheating among friends.
+
+Any other `hello` from an unknown `playerId` puts it in `pending`. The host's screen
 shows the request; the newcomer sees "Waiting for the host to let you in".
 The host answers with a click:
 
 - **Let in**: `admit`. The newcomer is appended to `members`. During
   `playing`, the game seats them through `onMemberJoined` with no history.
 - **Let in as a returning player**: `admit` with `as`. Offered when there are
-  offline members. The newcomer's `playerId` replaces the old one everywhere,
+  offline members, for someone who came back under another name. The newcomer's `playerId` replaces the old one everywhere,
   including in the game state (`game.onMemberReplaced`), so they continue with
   their points and seat.
 - **Deny**: `deny`.
@@ -243,6 +251,17 @@ A pending member that goes offline is dropped from `pending`.
 A known `playerId` (reload, network outage, lunch break in the same browser)
 needs no admission: the host flips `online` back to `true`. The member keeps
 their seat, points and everything else the game state says about them.
+
+The client reconnects by itself and announces itself again (`presence`
+online, `hello`) after every reconnection. Browsers slow timers down in hidden
+tabs, so the client also retries at once when the page becomes visible, gets
+focus, or the browser reports the network back. A dead connection that does
+not close is noticed by the keepalive, after 20–30 s.
+
+The relay may deliver a member's Last Will after the member is already back,
+so the host marks a connected member offline. A member who sees itself
+offline in the state while connected publishes `presence` online again, at
+most once per resend interval.
 
 ### 6.4 Leaving
 

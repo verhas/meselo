@@ -225,6 +225,71 @@ describe("room", () => {
     for (const c of [back, ben, cleo]) await c!.room.leave();
   });
 
+  it("gets a member back in place after the connection returns, even with a late Last Will", async () => {
+    const hub = new MemoryHub();
+    const [anna, ben] = await roomOf(hub, "Anna", "Ben");
+    anna!.room.session({ type: "start" });
+    await until(ben!.room, (r) => r.state?.phase === "playing", "playing");
+    const id = ben!.room.self;
+    const benOnline = (online: boolean) => (r: Room) => r.state!.members.find((m) => m.id === id)?.online === online;
+    ben!.transport.drop();
+    await until(anna!.room, benOnline(false), "Ben offline");
+    expect(ben!.room.connected).toBe(false);
+    ben!.transport.restore();
+    await until(anna!.room, benOnline(true), "Ben online");
+    expect(ben!.room.connected).toBe(true);
+
+    // The relay sends Ben's will although Ben is connected: Ben corrects it.
+    ben!.transport.lateWill();
+    await until(anna!.room, benOnline(false), "Ben marked offline");
+    await until(anna!.room, benOnline(true), "Ben online again");
+    ben!.room.play({ add: 2 });
+    await until(anna!.room, (r) => (r.state?.game as Counter).total === 2, "Ben still plays");
+    for (const c of [anna, ben]) await c!.room.leave();
+  });
+
+  it("lets a player back in place when they come back with the same name from a new tab", async () => {
+    const hub = new MemoryHub();
+    const [anna, ben] = await roomOf(hub, "Anna", "Ben");
+    anna!.room.session({ type: "start" });
+    await until(ben!.room, (r) => r.state?.phase === "playing", "playing");
+    ben!.room.play({ add: 2 });
+    await until(anna!.room, (r) => (r.state?.game as Counter).total === 2, "total 2");
+    const id = ben!.room.self;
+    await ben!.room.leave();
+    await until(anna!.room, (r) => r.state!.members.find((m) => m.id === id)?.online === false, "Ben offline");
+
+    const again = await open(hub, " ben ", anna!.room.code); // new storage: a new player id
+    expect(again.room.self).not.toBe(id);
+    await status(again.room, "member"); // without the host doing anything
+    const s = anna!.room.state!;
+    expect(s.members).toHaveLength(2);
+    expect(s.members[1]).toMatchObject({ id: again.room.self, online: true });
+    expect((s.game as Counter).players).toEqual([anna!.room.self, again.room.self]);
+    expect((s.game as Counter).total).toBe(2);
+
+    // An online member's name does not let anyone in.
+    const twin = await open(hub, "Anna", anna!.room.code);
+    await status(twin.room, "pending");
+    for (const c of [anna, again, twin]) await c!.room.leave();
+  });
+
+  it("makes a host that was gone an ordinary member when its connection returns", async () => {
+    const hub = new MemoryHub();
+    const [anna, ben] = await roomOf(hub, "Anna", "Ben");
+    anna!.room.session({ type: "start" });
+    await until(ben!.room, (r) => r.state?.phase === "playing", "playing");
+    anna!.transport.drop();
+    await until(ben!.room, (r) => r.isHost, "Ben hosts");
+    anna!.transport.restore();
+    await until(anna!.room, (r) => r.state!.host === ben!.room.self, "Anna follows Ben");
+    expect(anna!.room.isHost).toBe(false);
+    await until(ben!.room, (r) => r.state!.members.every((m) => m.online), "both online");
+    anna!.room.play({ add: 5 });
+    await until(ben!.room, (r) => (r.state?.game as Counter).total === 5, "Anna plays");
+    for (const c of [anna, ben]) await c!.room.leave();
+  });
+
   it("lets the second in line take over when the first is gone too", async () => {
     const hub = new MemoryHub();
     const [anna, ben, cleo] = await roomOf(hub, "Anna", "Ben", "Cleo");
@@ -256,7 +321,8 @@ describe("room", () => {
     const oldId = ben!.room.self;
     ben!.transport.drop();
     await until(anna!.room, (r) => r.state!.members[1]!.online === false, "Ben offline");
-    const phone = await open(hub, "Ben", anna!.room.code);
+    // Another name, so the host matches them by hand.
+    const phone = await open(hub, "Benny", anna!.room.code);
     await until(anna!.room, (r) => r.state!.pending.length === 1, "pending");
     anna!.room.session({ type: "admit", player: phone.room.self, as: oldId });
     await status(phone.room, "member");

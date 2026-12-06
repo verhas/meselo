@@ -104,6 +104,8 @@ export class Room {
   private inbox: Promise<void> = Promise.resolve();
   private outbox: Promise<void> = Promise.resolve();
   private connects = 0;
+  private healedAt = 0;
+  private unlisten: (() => void) | null = null;
   private readonly listeners = new Set<(room: Room) => void>();
   private readonly rejectListeners = new Set<(r: Rejection) => void>();
 
@@ -253,6 +255,7 @@ export class Room {
   // ------------------------------------------------------------ start-up
 
   private start(fresh: boolean) {
+    this.listenToPage();
     this.transport.subscribe("#", (topic, payload, retained) => {
       this.inbox = this.inbox
         .then(() => this.receive(topic, payload, retained))
@@ -291,6 +294,45 @@ export class Room {
     }
   }
 
+  /**
+   * Browsers slow down timers in hidden tabs and give no hint when the network
+   * returns, so retrying waits. Coming back to the page retries at once.
+   */
+  private listenToPage() {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    const wake = () => {
+      if (document.visibilityState === "visible") this.wake();
+    };
+    window.addEventListener("online", wake);
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    this.unlisten = () => {
+      window.removeEventListener("online", wake);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }
+
+  private wake() {
+    if (this._status === "left") return;
+    if (!this._connected) this.transport.wake?.();
+    else this.healPresence();
+  }
+
+  /**
+   * The room lists us as offline although we are connected: our Last Will
+   * arrived after we were back, or our "online" was lost. Say it again.
+   */
+  private healPresence() {
+    const s = this._state;
+    if (!s || this.isHost || !this._connected || this._status !== "member") return;
+    if (s.members.find((m) => m.id === this.self)?.online !== false) return;
+    const now = Date.now();
+    if (now - this.healedAt < this.timing.resend) return;
+    this.healedAt = now;
+    this.publish(Topics.presence(this.self), "presence", { status: "online", name: this.name });
+  }
+
   private onDisconnected() {
     this._connected = false;
     this.emit();
@@ -304,6 +346,8 @@ export class Room {
     for (const t of this.timers) clearTimeout(t), clearInterval(t);
     if (this.takeover) clearTimeout(this.takeover.timer);
     this.takeover = null;
+    this.unlisten?.();
+    this.unlisten = null;
   }
 
   // ------------------------------------------------------------ sending
@@ -350,6 +394,7 @@ export class Room {
       }
     }
     if (this._status === "joining" && this.liveHost && now - this.helloSentAt >= this.timing.resend) this.announce();
+    this.healPresence();
   }
 
   // ------------------------------------------------------------ receiving
@@ -417,6 +462,7 @@ export class Room {
     }
     // The host may have gone while we were not looking.
     if (!this.isHost && this.presence.get(s.host) === false) this.scheduleTakeover();
+    this.healPresence();
     this.emit();
   }
 

@@ -12,6 +12,8 @@ export interface Transport {
    * message delivered on subscribing, false for a live one.
    */
   subscribe(topic: string, handler: MessageHandler): void;
+  /** Reconnects now if the connection is down and waiting to retry. */
+  wake?(): void;
   /** Clean disconnect; the will is not sent. */
   close(): Promise<void>;
 }

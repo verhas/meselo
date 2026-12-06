@@ -1,76 +1,209 @@
-// The app: home page, joining, lobby and game, driven by one Room.
+// The app: home page, joining, lobby and game.
+//
+// Identity lives in the browser tab (sessionStorage), not in cookies or
+// localStorage: two tabs are two players, and a reload keeps the player.
+// One tab can also hold several players sitting at the same screen; they
+// take turns, with the screen hidden in between.
 
 import { Room, RoomError, normalizeRoomCode, type KeyValueStore } from "parlor";
 import { meselo } from "./rules";
 import { h } from "./ui/h";
 import { homeView } from "./ui/home";
+import { lockView } from "./ui/lock";
 import { roomView } from "./ui/room";
 import "./style.css";
 
-/** Everything the screens need besides the room state. */
-export type App = {
-  room: Room | null;
+/** A player who plays in this tab. */
+export type Local = {
+  /** Storage namespace of this player within the tab. */
+  key: string;
   name: string;
-  /** Home page: the room code being typed. */
-  code: string;
-  /** Home page: what is being done, and the last error. */
-  busy: string | null;
-  error: string | null;
-  /** Card numbers picked but not sent yet. */
+  room: Room;
+  /** Card numbers picked but not sent yet, and the clue being typed. */
   selected: number[];
   clue: string;
+  lastPhase: string;
+  off: () => void;
+};
+
+/** Everything the screens need besides the room state. */
+export type App = {
+  /** The players in this tab, and the one whose screen is shown. */
+  locals: Local[];
+  active: Local | null;
+  /** The screen is hidden until someone says who plays now. */
+  locked: boolean;
+  /** The room of the active player. */
+  readonly room: Room | null;
+  /** The active player's picks and clue. */
+  selected: number[];
+  clue: string;
+  /** Home page: the name and room code being typed. */
+  name: string;
+  code: string;
+  /** What is being done, and the last error. */
+  busy: string | null;
+  error: string | null;
   zoom: { deck: string; card: number } | null;
   showMembers: boolean;
   toast: string | null;
-  storage: KeyValueStore;
   render(): void;
   setName(name: string): void;
   create(): void;
   join(code: string): void;
+  /** Adds another player at this screen to the room. */
+  addLocal(name: string): void;
+  /** Shows the screen of a player in this tab. */
+  switchTo(local: Local): void;
+  lock(): void;
+  /** A game action of the active player; hides the screen if others share it. */
+  play(intent: unknown, hide?: boolean): void;
+  /** The active player leaves the room. */
   leave(): void;
   notify(message: string): void;
 };
 
-// "?as=2" gives a tab its own player id and name, to play several seats in
-// one browser while testing.
-const ns = new URLSearchParams(location.search).get("as");
-const storage: KeyValueStore = ns
-  ? { getItem: (k) => localStorage.getItem(`as-${ns}:${k}`), setItem: (k, v) => localStorage.setItem(`as-${ns}:${k}`, v) }
-  : localStorage;
+// ---------------------------------------------------------------- tab storage
+
+const TAB = "meselo:tab";
+const LOCALS = "meselo:locals";
+const LOCKED = "meselo:locked";
+
+/** Storage of one player in this tab. */
+const playerStorage = (key: string): KeyValueStore => ({
+  getItem: (k) => sessionStorage.getItem(`meselo:${key}:${k}`),
+  setItem: (k, v) => sessionStorage.setItem(`meselo:${key}:${k}`, v),
+});
+
+function saveLocals() {
+  sessionStorage.setItem(LOCALS, JSON.stringify(app.locals.map((l) => ({ key: l.key, name: l.name }))));
+  sessionStorage.setItem(LOCKED, app.locked ? "1" : "");
+}
+
+function savedLocals(): { key: string; name: string }[] {
+  try {
+    const list = JSON.parse(sessionStorage.getItem(LOCALS) ?? "[]");
+    return Array.isArray(list) ? list.filter((l) => typeof l?.key === "string" && typeof l?.name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function newKey(): string {
+  const used = new Set(app.locals.map((l) => l.key));
+  let n = 1;
+  while (used.has(`p${n}`)) n++;
+  return `p${n}`;
+}
+
+/**
+ * "Duplicate tab" copies sessionStorage, which would make two tabs the same
+ * player. A tab asks the others whether its id is taken, and starts afresh
+ * if it is.
+ */
+async function claimTab(): Promise<void> {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel("meselo-tabs");
+  let id = sessionStorage.getItem(TAB);
+  let taken = false;
+  channel.onmessage = (e) => {
+    const m = e.data as { who?: string; mine?: string };
+    if (m.who && m.who === id) channel.postMessage({ mine: id });
+    if (m.mine && m.mine === id) taken = true;
+  };
+  if (id) {
+    channel.postMessage({ who: id });
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  if (!id || taken) {
+    for (const k of Object.keys(sessionStorage)) if (k.startsWith("meselo:")) sessionStorage.removeItem(k);
+    id = crypto.randomUUID();
+    sessionStorage.setItem(TAB, id);
+  }
+}
+
+// ---------------------------------------------------------------- the app
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
-let unsubscribe: (() => void) | null = null;
 
 const app: App = {
-  room: null,
-  name: storage.getItem("meselo:name") ?? "",
+  locals: [],
+  active: null,
+  locked: false,
+  get room() {
+    return app.active?.room ?? null;
+  },
+  get selected() {
+    return app.active?.selected ?? [];
+  },
+  set selected(v) {
+    if (app.active) app.active.selected = v;
+  },
+  get clue() {
+    return app.active?.clue ?? "";
+  },
+  set clue(v) {
+    if (app.active) app.active.clue = v;
+  },
+  // The last name typed on this browser is only a suggestion.
+  name: localStorage.getItem("meselo:name") ?? "",
   code: location.hash.slice(1),
   busy: null,
   error: null,
-  selected: [],
-  clue: "",
   zoom: null,
   showMembers: false,
   toast: null,
-  storage,
   render,
   setName(name) {
-    app.name = name;
-    storage.setItem("meselo:name", name.trim());
+    if (app.active) {
+      app.active.name = name.trim() || app.active.name;
+      saveLocals();
+    } else app.name = name;
+    localStorage.setItem("meselo:name", name.trim());
   },
   create() {
-    void open(undefined);
+    void openFirst(undefined);
   },
   join(code) {
-    void open(code);
+    void openFirst(code);
+  },
+  addLocal(name) {
+    void addLocal(name);
+  },
+  switchTo(local) {
+    app.active = local;
+    app.locked = false;
+    app.zoom = null;
+    app.showMembers = false;
+    saveLocals();
+    render();
+  },
+  lock() {
+    app.locked = true;
+    app.zoom = null;
+    saveLocals();
+    render();
+  },
+  play(intent, hide = true) {
+    app.room?.play(intent);
+    if (hide && app.locals.length > 1) app.lock();
   },
   leave() {
-    const room = app.room;
-    detach();
-    history.replaceState(null, "", location.pathname + location.search);
+    const gone = app.active;
+    if (!gone) return;
+    gone.off();
+    app.locals = app.locals.filter((l) => l !== gone);
+    app.active = app.locals[0] ?? null;
+    app.zoom = null;
+    app.showMembers = false;
+    if (app.locals.length === 0) {
+      app.locked = false;
+      history.replaceState(null, "", location.pathname + location.search);
+    } else if (app.locals.length > 1) app.locked = true;
+    saveLocals();
     render();
-    void room?.leave();
+    void gone.room.leave();
   },
   notify(message) {
     app.toast = message;
@@ -83,13 +216,16 @@ const app: App = {
   },
 };
 
-async function open(code: string | undefined) {
-  const name = app.name.trim();
-  if (!name) {
-    app.error = "Enter your name first.";
-    render();
-    return;
-  }
+function checkName(name: string): boolean {
+  if (name.trim()) return true;
+  app.error = "Enter your name first.";
+  render();
+  return false;
+}
+
+/** Creates or joins a room from the home page, as the first player of the tab. */
+async function openFirst(code: string | undefined) {
+  if (!checkName(app.name)) return;
   if (code !== undefined && !normalizeRoomCode(code)) {
     app.error = "That is not a room code. It looks like m7k2-x9qd-4tbn.";
     render();
@@ -99,47 +235,71 @@ async function open(code: string | undefined) {
   app.busy = code === undefined ? "Creating a room…" : "Connecting to the room…";
   render();
   try {
-    const room = await Room.open({ game: meselo, name, code, storage });
-    attach(room);
-    history.replaceState(null, "", `${location.pathname}${location.search}#${room.code}`);
+    leaveAll();
+    const local = await openLocal(newKey(), app.name.trim(), code);
+    app.active = local;
+    history.replaceState(null, "", `${location.pathname}${location.search}#${local.room.code}`);
   } catch (e) {
     app.error = e instanceof RoomError ? e.message : `Something went wrong: ${(e as Error).message}`;
   } finally {
     app.busy = null;
+    saveLocals();
     render();
   }
 }
 
-let lastPhase = "";
+async function addLocal(name: string) {
+  const room = app.room;
+  if (!room || !name.trim()) return;
+  if (app.locals.some((l) => l.name.toLowerCase() === name.trim().toLowerCase())) {
+    app.notify(`${name.trim()} already plays at this screen.`);
+    return;
+  }
+  app.busy = `Adding ${name.trim()}…`;
+  render();
+  try {
+    await openLocal(newKey(), name.trim(), room.code);
+  } catch (e) {
+    app.notify(`Could not add ${name.trim()}: ${(e as Error).message}`);
+  } finally {
+    app.busy = null;
+    saveLocals();
+    render();
+  }
+}
 
-function attach(room: Room) {
-  detach();
-  app.room = room;
+async function openLocal(key: string, name: string, code: string | undefined): Promise<Local> {
+  const room = await Room.open({ game: meselo, name, code, storage: playerStorage(key) });
+  const local: Local = { key, name, room, selected: [], clue: "", lastPhase: "", off: () => {} };
   const offState = room.subscribe(() => {
     // A new phase starts with nothing picked.
     const g = room.state?.game as { phase?: { name: string }; round?: number } | null;
     const phase = `${room.state?.phase}:${g?.round ?? ""}:${g?.phase?.name ?? ""}`;
-    if (phase !== lastPhase) {
-      lastPhase = phase;
-      app.selected = [];
+    if (phase !== local.lastPhase) {
+      local.lastPhase = phase;
+      local.selected = [];
     }
     render();
   });
-  const offReject = room.onReject((r) => app.notify(r.reason));
-  unsubscribe = () => {
+  const offReject = room.onReject((r) =>
+    app.notify(local === app.active || app.locals.length === 1 ? r.reason : `${local.name}: ${r.reason}`),
+  );
+  local.off = () => {
     offState();
     offReject();
   };
+  app.locals.push(local);
+  return local;
 }
 
-function detach() {
-  unsubscribe?.();
-  unsubscribe = null;
-  app.room = null;
-  app.selected = [];
-  app.clue = "";
-  app.zoom = null;
-  app.showMembers = false;
+function leaveAll() {
+  for (const l of app.locals) {
+    l.off();
+    void l.room.leave();
+  }
+  app.locals = [];
+  app.active = null;
+  app.locked = false;
 }
 
 /** Rebuilds the page, keeping the focus and caret of the input being typed in. */
@@ -148,7 +308,8 @@ function render() {
   const key = active?.getAttribute?.("data-key");
   const caret = key ? [active!.selectionStart, active!.selectionEnd] : null;
 
-  root.replaceChildren(app.room ? roomView(app, app.room) : homeView(app));
+  const room = app.room;
+  root.replaceChildren(!room ? homeView(app) : app.locked ? lockView(app) : roomView(app, room));
   if (app.toast) root.append(h("div", { class: "toast", role: "status" }, app.toast));
 
   if (key) {
@@ -160,9 +321,49 @@ function render() {
   }
 }
 
+// ---------------------------------------------------------------- page life
+
+/** Opens again the players this tab had, after a reload or a return from the back/forward cache. */
+async function restore(code: string) {
+  const saved = savedLocals();
+  const locked = sessionStorage.getItem(LOCKED) === "1";
+  if (saved.length === 0) {
+    // A link opened in a new tab: this may be someone else than the last
+    // name typed here, so they confirm their name and press Join.
+    app.code = code.replace(/^#/, "");
+    render();
+    return;
+  }
+  app.busy = "Connecting to the room…";
+  render();
+  leaveAll();
+  for (const s of saved) {
+    try {
+      await openLocal(s.key, s.name, code);
+    } catch (e) {
+      app.error = e instanceof RoomError ? e.message : `Something went wrong: ${(e as Error).message}`;
+      break;
+    }
+  }
+  app.active = app.locals[0] ?? null;
+  app.locked = locked && app.locals.length > 0;
+  app.busy = null;
+  saveLocals();
+  render();
+}
+
 // Leaving the page tells the others at once; the relay's Last Will would
 // otherwise take up to ~20 s.
-addEventListener("pagehide", () => void app.room?.leave());
+addEventListener("pagehide", () => {
+  for (const l of app.locals) void l.room.leave();
+});
+
+// Back from the browser's back/forward cache: the page left the room on the
+// way out, so join again (the players are recognised by their ids).
+addEventListener("pageshow", (e) => {
+  const room = app.locals[0]?.room;
+  if (e.persisted && room?.status === "left") void restore(room.code);
+});
 
 addEventListener("hashchange", () => {
   const code = normalizeRoomCode(location.hash);
@@ -170,9 +371,10 @@ addEventListener("hashchange", () => {
   if (code && code !== current) app.join(location.hash);
 });
 
+await claimTab();
 const initial = location.hash.length > 1 ? location.hash : null;
-if (initial && app.name.trim()) app.join(initial);
+if (initial) void restore(initial);
 else {
-  if (initial) app.error = "Enter your name to join the room.";
+  sessionStorage.removeItem(LOCALS);
   render();
 }

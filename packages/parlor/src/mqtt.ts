@@ -76,6 +76,12 @@ export class MqttTransport implements Transport {
     this.client?.subscribe(this.prefix + topic, { qos: 1 });
   }
 
+  wake(): void {
+    const c = this.client;
+    // A retry timer is pending only between attempts; never cut an attempt short.
+    if (c && !c.connected && (c as unknown as { reconnectTimer: unknown }).reconnectTimer) c.reconnect();
+  }
+
   close(): Promise<void> {
     const client = this.client;
     this.client = null;

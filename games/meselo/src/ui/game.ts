@@ -6,7 +6,7 @@ import type { App } from "../main";
 import { MAX_CLUE_LENGTH, waitingFor, type MeseloState, type Phase } from "../rules";
 import { cardGrid, cardView } from "./cards";
 import { cls, h, type Child } from "./h";
-import { codeBox, membersPanel } from "./room";
+import { codeBox, hideButton, membersPanel } from "./room";
 
 type Ctx = {
   app: App;
@@ -45,6 +45,7 @@ export function gameView(app: App, room: Room): HTMLElement {
         { class: cls("quiet", s.pending.length > 0 && room.isHost && "attention"), onclick: toggleMembers },
         app.showMembers ? "Hide people" : `People${s.pending.length > 0 && room.isHost ? ` (${s.pending.length} waiting)` : ""}`,
       ),
+      hideButton(app),
       h("button", { class: "quiet", onclick: () => app.leave() }, "Leave"),
     ),
     room.isHost &&
@@ -116,7 +117,7 @@ function phaseView(c: Ctx): HTMLElement {
     case "clue":
       if (iTell) {
         const tell = () => {
-          room.play({ type: "tell", card: app.selected[0], clue: app.clue });
+          app.play({ type: "tell", card: app.selected[0], clue: app.clue });
           app.clue = "";
         };
         return panel(
@@ -146,7 +147,7 @@ function phaseView(c: Ctx): HTMLElement {
       const given = ph.submitted[me];
       const n = ph.perPlayer;
       if (inRound && !iTell) {
-        const give = () => room.play({ type: "submit", cards: app.selected });
+        const give = () => app.play({ type: "submit", cards: app.selected });
         return panel(
           n === 1 ? "Give a card that fits the clue" : "Give two cards that fit the clue",
           clueLine(ph.clue),
@@ -191,7 +192,7 @@ function phaseView(c: Ctx): HTMLElement {
           table,
           h(
             "button",
-            { class: "primary", disabled: slot === undefined || slot === mine, onclick: () => room.play({ type: "vote", slot }) },
+            { class: "primary", disabled: slot === undefined || slot === mine, onclick: () => app.play({ type: "vote", slot }) },
             slot === undefined ? "Pick a card" : mine === undefined ? `Vote for card ${slot + 1}` : `Change vote to card ${slot + 1}`,
           ),
         );

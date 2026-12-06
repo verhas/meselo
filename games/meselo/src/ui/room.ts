@@ -7,9 +7,35 @@ import { decks, findDeck } from "../decks";
 import { meselo, type MeseloSettings } from "../rules";
 import { cardImage } from "./cards";
 import { gameView } from "./game";
+import { addLocalForm, blankLink } from "./lock";
 import { cls, h } from "./h";
 
 export function roomView(app: App, room: Room): HTMLElement {
+  const view = roomContent(app, room);
+  return app.locals.length > 1 ? h("div", null, localBar(app), view) : view;
+}
+
+/** The players who share this screen: whose screen it is, and switching. */
+function localBar(app: App): HTMLElement {
+  return h(
+    "nav",
+    { class: "local-bar", "aria-label": "Players at this screen" },
+    h("span", { class: "hint" }, "At this screen:"),
+    app.locals.map((l) =>
+      l === app.active
+        ? h("span", { class: "tag teller" }, l.name)
+        : h("button", { class: "quiet small", onclick: () => app.switchTo(l) }, l.name),
+    ),
+    h("button", { class: "small", onclick: () => app.lock() }, "Hide screen"),
+  );
+}
+
+/** Hides the screen before passing the device to someone else. */
+export function hideButton(app: App): HTMLElement | null {
+  return app.locals.length > 1 ? null : h("button", { class: "quiet", onclick: () => app.lock() }, "Hide screen");
+}
+
+function roomContent(app: App, room: Room): HTMLElement {
   const s = room.state;
   const back = h("button", { onclick: () => app.leave() }, "Back to the start");
   switch (room.status) {
@@ -54,7 +80,7 @@ function lobbyView(app: App, room: Room): HTMLElement {
   return h(
     "main",
     { class: "lobby" },
-    h("header", { class: "top" }, h("h1", null, "Mesélő"), h("button", { class: "quiet", onclick: () => app.leave() }, "Leave")),
+    h("header", { class: "top" }, h("h1", null, "Mesélő"), hideButton(app), h("button", { class: "quiet", onclick: () => app.leave() }, "Leave")),
     codeBox(app, room, room.isHost),
     membersPanel(app, room),
     h(
@@ -159,12 +185,21 @@ export function membersPanel(app: App, room: Room): HTMLElement {
       null,
       s.members.map((m) => memberRow(app, room, m)),
     ),
+    addLocalForm(app),
+    h(
+      "p",
+      { class: "hint" },
+      "Players at the same screen take turns; hide the screen when you pass it on. Or switch to a ",
+      blankLink("blank page"),
+      ".",
+    ),
   );
 }
 
 function memberRow(app: App, room: Room, m: Member): HTMLElement {
   const s = room.state!;
   const me = m.id === room.self;
+  const here = !me && app.locals.some((l) => l.room.self === m.id);
   return h(
     "li",
     { class: cls(!m.online && "offline") },
@@ -186,6 +221,7 @@ function memberRow(app: App, room: Room, m: Member): HTMLElement {
     m.id === s.host && h("span", { class: "tag" }, "host"),
     !m.seated && h("span", { class: "tag" }, "observer"),
     !m.online && h("span", { class: "tag" }, "offline"),
+    here && h("span", { class: "tag" }, "this screen"),
     room.isHost &&
       h(
         "span",

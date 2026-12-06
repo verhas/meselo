@@ -51,7 +51,27 @@ function setOnline(s: Room, p: PlayerId, online: boolean, game: AnyGame, ctx: Ga
 export function onHello(s: Room, from: PlayerId, name: unknown, game: AnyGame, ctx: GameContext): Room {
   if (isMember(s, from)) return setOnline(s, from, true, game, ctx);
   if (s.pending.some((p) => p.id === from)) return s;
-  return { ...s, pending: [...s.pending, { id: from, name: cleanName(name) ?? "?" }] };
+  const clean = cleanName(name) ?? "?";
+  // Same name as an offline member: the same person on a new tab or device.
+  const returning = s.members.find((m) => !m.online && sameName(m.name, clean));
+  if (returning) return replaceMember(s, returning.id, from, clean, game, ctx);
+  return { ...s, pending: [...s.pending, { id: from, name: clean }] };
+}
+
+export const sameName = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+
+/** `to` takes over the member `from`: seat, points and everything else. */
+function replaceMember(s: Room, from: PlayerId, to: PlayerId, name: string, game: AnyGame, ctx: GameContext): Room {
+  const acks = { ...s.acks };
+  delete acks[from];
+  let state: Room = {
+    ...s,
+    pending: s.pending.filter((p) => p.id !== to),
+    acks,
+    members: s.members.map((m) => (m.id === from ? { ...m, id: to, name, online: true } : m)),
+  };
+  if (state.phase === "playing") state = { ...state, game: game.onMemberReplaced(state.game, from, to, ctx) };
+  return state;
 }
 
 export function onPresence(s: Room, from: PlayerId, body: PresenceBody, game: AnyGame, ctx: GameContext): Room {
@@ -134,16 +154,7 @@ function sessionIntent(s: Room, from: PlayerId, i: SessionIntent, game: AnyGame,
       if (i.as !== undefined) {
         const old = member(s, i.as);
         if (!old || old.online) return no("Only an offline member can be taken over");
-        const acks = { ...s.acks };
-        delete acks[i.as];
-        let state: Room = {
-          ...s,
-          pending,
-          acks,
-          members: s.members.map((m) => (m.id === i.as ? { ...m, id: newcomer.id, name: newcomer.name, online: true } : m)),
-        };
-        if (state.phase === "playing") state = { ...state, game: game.onMemberReplaced(state.game, i.as, newcomer.id, ctx) };
-        return { state };
+        return { state: replaceMember(s, i.as, newcomer.id, newcomer.name, game, ctx) };
       }
       let seated = true;
       let gameState = s.game;

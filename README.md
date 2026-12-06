@@ -30,8 +30,12 @@ npm run check    # type-check all workspaces
 npm test         # unit tests (PARLOR_LIVE=1 in packages/parlor: also against the public brokers)
 ```
 
-To play several seats in one browser, add `?as=2`, `?as=3`, ... to the URL in
-each tab: tabs share `localStorage`, so without it they are the same player.
+Each browser tab is its own player: the identity lives in the tab
+(`sessionStorage`), not in cookies. A reload keeps the player; a new tab, or a
+duplicated one, is a new player. Players who share one screen can also play
+from the same tab: "Another player at this screen" adds them, and "Hide
+screen" covers the cards before the device is passed on. `blank.html` is an
+empty page to switch to instead.
 
 ## Licenses
 

@@ -131,3 +131,16 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 .zoom img { max-width: 100%; max-height: 100%; border-radius: 12px; }
 
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 20; max-width: 90vw; }
+
+/* players sharing a screen */
+.local-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 10px; margin-bottom: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.local-bar .small { margin-left: 0; }
+.local-bar > .small:last-child { margin-left: auto; }
+.add-local { margin-top: 14px; }
+.add-local label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 0.95rem; }
+.lock { max-width: 460px; margin: 6vh auto 0; }
+.lock h1 { font-size: 2.6rem; }
+.lock-title { color: var(--muted); font-size: 1.1rem; }
+.lock h2 { margin-top: 24px; }
+.who-list { display: flex; flex-direction: column; gap: 8px; }
+.who-button { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 14px 16px; text-align: left; font-size: 1.1rem; }
