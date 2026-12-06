@@ -55,10 +55,18 @@ export function onHello(s: Room, from: PlayerId, name: unknown, game: AnyGame, c
   // Same name as an offline member: the same person on a new tab or device.
   const returning = s.members.find((m) => !m.online && sameName(m.name, clean));
   if (returning) return replaceMember(s, returning.id, from, clean, game, ctx);
+  // Someone here already has the name: ignored; the newcomer sees the clash
+  // in the state and picks another name (Room status "name-taken").
+  if (nameTaken(s, clean, from)) return s;
   return { ...s, pending: [...s.pending, { id: from, name: clean }] };
 }
 
 export const sameName = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+
+/** Names are unique among members (online or not) and those waiting. */
+export function nameTaken(s: Pick<Room, "members" | "pending">, name: string, except: PlayerId): boolean {
+  return [...s.members, ...s.pending].some((p) => p.id !== except && sameName(p.name, name));
+}
 
 /** `to` takes over the member `from`: seat, points and everything else. */
 function replaceMember(s: Room, from: PlayerId, to: PlayerId, name: string, game: AnyGame, ctx: GameContext): Room {
@@ -81,7 +89,7 @@ export function onPresence(s: Room, from: PlayerId, body: PresenceBody, game: An
   }
   let next = setOnline(s, from, true, game, ctx);
   const name = cleanName(body.name);
-  if (name && member(next, from) && member(next, from)!.name !== name) next = updateMember(next, from, { name });
+  if (name && member(next, from) && member(next, from)!.name !== name && !nameTaken(next, name, from)) next = updateMember(next, from, { name });
   return next;
 }
 
@@ -124,6 +132,7 @@ function sessionIntent(s: Room, from: PlayerId, i: SessionIntent, game: AnyGame,
     case "rename": {
       const name = cleanName(i.name);
       if (!name) return no(`A name has 1 to ${MAX_NAME_LENGTH} characters`);
+      if (nameTaken(s, name, from)) return no(`Someone here is already called ${name}`);
       if (isMember(s, from)) return { state: updateMember(s, from, { name }) };
       return { state: { ...s, pending: s.pending.map((p) => (p.id === from ? { ...p, name } : p)) } };
     }

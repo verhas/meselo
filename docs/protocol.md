@@ -232,6 +232,11 @@ tab or device: the host lets them in at once in their place, as with
 `admit`/`as` below. A name is not a secret, but the room code is, and parlor
 does nothing against cheating among friends.
 
+Names are unique in a room (ignoring case): a `hello` with the name of an
+online member or of someone already waiting is ignored, and the newcomer's
+client, seeing the clash in the live state, asks for another name (Room
+status `name-taken`). `rename` to a taken name is rejected.
+
 Any other `hello` from an unknown `playerId` puts it in `pending`. The host's screen
 shows the request; the newcomer sees "Waiting for the host to let you in".
 The host answers with a click:

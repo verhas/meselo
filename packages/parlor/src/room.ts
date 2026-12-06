@@ -31,6 +31,8 @@ export type RoomStatus =
   | "denied"
   /** The host removed us. */
   | "removed"
+  /** Someone in the room has our name; choose another and join again. */
+  | "name-taken"
   /** The room runs another version of the game. */
   | "incompatible"
   /** We left. */
@@ -434,7 +436,15 @@ export class Room {
   private onState(s: RoomState, retained: boolean) {
     if (!Array.isArray(s.members) || !Array.isArray(s.pending) || typeof s.epoch !== "number") return;
     if (retained) this.retainedEpoch = Math.max(this.retainedEpoch ?? 0, s.epoch);
-    else this.liveHost = true;
+    else if (!this.liveHost) {
+      this.liveHost = true;
+      // A name clash shows only once a live host answers, possibly with the
+      // revision we already have.
+      if (this._status === "joining" && this._state) {
+        this.updateStatus();
+        if (this._status !== "joining") this.emit();
+      }
+    }
     if (!session.supersedes(s, this._state)) {
       // A rival host from the same epoch that loses: show it our state.
       if (this.isHost && s.host !== this.self && s.epoch === this._state!.epoch) this.publishEnvelope(Topics.state, this.envelope("state", this._state!, this.nextSeq()), true);
@@ -476,8 +486,19 @@ export class Room {
       this.wasPending = true;
       this._status = "pending";
     } else {
-      this._status = this.wasMember ? "removed" : this.wasPending ? "denied" : "joining";
+      this._status = this.wasMember ? "removed" : this.wasPending ? "denied" : this.nameClash(s) ? "name-taken" : "joining";
     }
+  }
+
+  /**
+   * Someone online or waiting in the running room has our name (an offline
+   * member with it is us coming back). Only a live host's state counts: a
+   * leftover one may list people long gone.
+   */
+  private nameClash(s: RoomState): boolean {
+    if (!this.liveHost) return false;
+    const same = (n: string) => session.sameName(n, this.name);
+    return s.members.some((m) => m.online && same(m.name)) || s.pending.some((p) => p.id !== this.self && same(p.name));
   }
 
   private setStatus(status: RoomStatus) {

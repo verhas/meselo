@@ -270,8 +270,24 @@ describe("room", () => {
 
     // An online member's name does not let anyone in.
     const twin = await open(hub, "Anna", anna!.room.code);
-    await status(twin.room, "pending");
+    await status(twin.room, "name-taken");
     for (const c of [anna, again, twin]) await c!.room.leave();
+  });
+
+  it("keeps names unique: a second person with a taken name is told to choose another", async () => {
+    const hub = new MemoryHub();
+    const [anna, ben] = await roomOf(hub, "Anna", "Ben");
+    const twin = await open(hub, " anna", anna!.room.code);
+    await status(twin.room, "name-taken");
+    expect(anna!.room.state!.pending).toHaveLength(0);
+    await twin.room.leave();
+
+    // Renaming to a taken name is refused.
+    const rejected = new Promise<string>((r) => ben!.room.onReject((x) => r(x.reason)));
+    ben!.room.session({ type: "rename", name: "ANNA" });
+    expect(await rejected).toMatch(/already called/);
+    expect(anna!.room.state!.members.map((m) => m.name)).toEqual(["Anna", "Ben"]);
+    for (const c of [anna, ben]) await c!.room.leave();
   });
 
   it("makes a host that was gone an ordinary member when its connection returns", async () => {

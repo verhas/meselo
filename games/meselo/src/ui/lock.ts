@@ -47,6 +47,8 @@ function state(l: Local): string {
       return "left";
     case "incompatible":
       return "needs a reload";
+    case "name-taken":
+      return "the name is taken: choose another";
   }
   const s = r.state;
   if (!s || s.phase === "lobby") return "in the lobby";

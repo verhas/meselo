@@ -1,7 +1,7 @@
 // Inside a room: the joining states, the lobby, member management, and the
 // game screen when the game runs.
 
-import type { Member, Room } from "parlor";
+import { MAX_NAME_LENGTH, type Member, type Room } from "parlor";
 import type { App } from "../main";
 import { decks, findDeck } from "../decks";
 import { meselo, type MeseloSettings } from "../rules";
@@ -55,6 +55,8 @@ function roomContent(app: App, room: Room): HTMLElement {
       );
     case "left":
       return notice("You left the room.", null, back);
+    case "name-taken":
+      return nameTakenView(app, back);
   }
   if (!s) return notice("Connecting…", null, back);
   return h(
@@ -63,6 +65,39 @@ function roomContent(app: App, room: Room): HTMLElement {
     !room.connected && h("div", { class: "banner warn" }, "Connection lost, reconnecting…"),
     s.phase === "lobby" ? lobbyView(app, room) : gameView(app, room),
     app.zoom && zoomView(app),
+  );
+}
+
+let newName = "";
+
+/** Someone in the room already has this name: pick another and join again. */
+function nameTakenView(app: App, back: HTMLElement): HTMLElement {
+  const name = app.active?.name ?? "";
+  const join = (e: Event) => {
+    e.preventDefault();
+    if (newName.trim()) app.retryName(newName);
+    newName = "";
+  };
+  return h(
+    "main",
+    { class: "notice" },
+    h("h1", null, "Mesélő"),
+    h("h2", null, `Someone in this room is already called ${name}.`),
+    h("p", null, "Names are unique in a room. Choose another one, for example with an initial."),
+    h(
+      "form",
+      { class: "row", onsubmit: join },
+      h("input", {
+        "data-key": "new-name",
+        value: newName,
+        maxLength: MAX_NAME_LENGTH,
+        placeholder: `${name} B.`,
+        disabled: app.busy !== null,
+        oninput: (e: Event) => (newName = (e.target as HTMLInputElement).value),
+      }),
+      h("button", { class: "primary", type: "submit", disabled: app.busy !== null }, "Join"),
+    ),
+    h("p", null, back),
   );
 }
 
@@ -213,6 +248,12 @@ function memberRow(app: App, room: Room, m: Member): HTMLElement {
           "aria-label": "Your name",
           onchange: (e: Event) => {
             const name = (e.target as HTMLInputElement).value;
+            const same = (n: string) => n.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase();
+            if (!name.trim() || [...s.members, ...s.pending].some((p) => p.id !== m.id && same(p.name))) {
+              app.notify(name.trim() ? `Someone here is already called ${name.trim()}` : "A name cannot be empty");
+              app.render();
+              return;
+            }
             app.setName(name);
             room.session({ type: "rename", name });
           },

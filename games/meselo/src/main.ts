@@ -51,6 +51,8 @@ export type App = {
   setName(name: string): void;
   create(): void;
   join(code: string): void;
+  /** The active player's name was taken: join again with another one. */
+  retryName(name: string): void;
   /** Adds another player at this screen to the room. */
   addLocal(name: string): void;
   /** Shows the screen of a player in this tab. */
@@ -171,6 +173,9 @@ const app: App = {
   addLocal(name) {
     void addLocal(name);
   },
+  retryName(name) {
+    void retryName(name);
+  },
   switchTo(local) {
     app.active = local;
     app.locked = false;
@@ -268,6 +273,33 @@ async function addLocal(name: string) {
   }
 }
 
+async function retryName(name: string) {
+  const old = app.active;
+  if (!old || !name.trim()) return;
+  const code = old.room.code;
+  old.off();
+  void old.room.leave();
+  const at = app.locals.indexOf(old);
+  app.locals = app.locals.filter((l) => l !== old);
+  app.busy = "Connecting to the room…";
+  render();
+  try {
+    const local = await openLocal(old.key, name.trim(), code);
+    // Keep the player's place in the list of this screen.
+    app.locals = app.locals.filter((l) => l !== local);
+    app.locals.splice(at, 0, local);
+    app.active = local;
+    localStorage.setItem("meselo:name", name.trim());
+  } catch (e) {
+    app.active = app.locals[0] ?? null;
+    app.notify(`Could not join: ${(e as Error).message}`);
+  } finally {
+    app.busy = null;
+    saveLocals();
+    render();
+  }
+}
+
 async function openLocal(key: string, name: string, code: string | undefined): Promise<Local> {
   const room = await Room.open({ game: meselo, name, code, storage: playerStorage(key) });
   const local: Local = { key, name, room, selected: [], clue: "", lastPhase: "", off: () => {} };
@@ -328,10 +360,12 @@ async function restore(code: string) {
   const saved = savedLocals();
   const locked = sessionStorage.getItem(LOCKED) === "1";
   if (saved.length === 0) {
-    // A link opened in a new tab: this may be someone else than the last
-    // name typed here, so they confirm their name and press Join.
+    // A link opened in a new tab: this may well be someone else than the
+    // last name typed here, so they type their name and press Join.
     app.code = code.replace(/^#/, "");
+    app.name = "";
     render();
+    root.querySelector<HTMLInputElement>('[data-key="name"]')?.focus();
     return;
   }
   app.busy = "Connecting to the room…";
