@@ -32,7 +32,9 @@ npm test         # unit tests (PARLOR_LIVE=1 in packages/parlor: also against th
 
 Each browser tab is its own player: the identity lives in the tab
 (`sessionStorage`), not in cookies. A reload keeps the player; a new tab, or a
-duplicated one, is a new player. Players who share one screen can also play
+duplicated one, is a new player. The address also names the tab's players
+(`#m7k2-x9qd-4tbn/Anna`), so opening it again joins them by name; someone who
+gets a copy of it while they play is asked for their own name. Players who share one screen can also play
 from the same tab: "Another player at this screen" adds them, and "Hide
 screen" covers the cards before the device is passed on. `blank.html` is an
 empty page to switch to instead.

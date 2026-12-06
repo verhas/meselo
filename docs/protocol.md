@@ -164,7 +164,7 @@ Session intents:
 | `body.type` (sender) | Fields | Effect |
 |---|---|---|
 | `rename` any member | `name` | changes the member's name |
-| `start` any member | – | seats the online members, calls `game.setup` with `settings`, phase → `playing` |
+| `start` host | – | seats the online members, calls `game.setup` with `settings`, phase → `playing` |
 | `configure` host, in `lobby` | `settings` | replaces `settings` after `game.checkSettings` accepts them (e.g. the card set) |
 | `admit` host | `player`, `as?` | moves `player` from `pending` to `members`; with `as`, it takes over the offline member `as` instead (returning player on a new device) |
 | `deny` host | `player` | drops `player` from `pending` |

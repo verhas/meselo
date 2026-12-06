@@ -140,6 +140,15 @@ type MeseloState = {
   round: number;                      // rounds started so far
   storyteller: PlayerId | null;       // the last one while waiting; null before the first
   phase: Phase;
+  history: RoundResult[];             // every round that reached reveal, oldest first
+};
+
+// Kept when a round reaches reveal, for looking back at any round.
+type RoundResult = {
+  round: number; storyteller: PlayerId; clue: string | null;
+  players: PlayerId[]; table: { card: number; owner: PlayerId }[];
+  votes: Record<PlayerId, number>; gained: Record<PlayerId, number>;
+  scores: Record<PlayerId, number>;   // totals after the round
 };
 
 // clue, submit, vote and reveal also carry the round's
@@ -173,7 +182,7 @@ cards nor other players' votes (players are friends: hidden, not protected).
 | `{ type: "submit", cards }` | `submit` | a round player, not the storyteller | `perPlayer` cards from their hand; may be changed until the phase ends |
 | `{ type: "vote", slot }` | `vote` | a round player, not the storyteller | a slot that is not their own card; may be changed until the phase ends |
 | `{ type: "skip", player }` | `clue`, `submit`, `vote` | storyteller, host, or any round player | see *Skipping a player* |
-| `{ type: "next" }` | `reveal` | anyone seated | discards the table, tops up hands, next storyteller → `clue` (or `waiting`) |
+| `{ type: "next" }` | `reveal` | the storyteller; anyone seated if the storyteller is offline, an observer or gone (so that nobody ends the talk about the cards by accident) | discards the table, tops up hands, next storyteller → `clue` (or `waiting`) |
 
 Anything else is rejected with a reason the sender's screen shows ("It is not
 your turn", "That card is not in your hand", ...).

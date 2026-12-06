@@ -6,6 +6,7 @@
 // take turns, with the screen hidden in between.
 
 import { Room, RoomError, normalizeRoomCode, type KeyValueStore } from "parlor";
+import { parseHash, roomHash } from "./address";
 import { meselo } from "./rules";
 import { h } from "./ui/h";
 import { homeView } from "./ui/home";
@@ -23,6 +24,8 @@ export type Local = {
   selected: number[];
   clue: string;
   lastPhase: string;
+  /** Joined only because the address named them (address.ts). */
+  fromAddress: boolean;
   off: () => void;
 };
 
@@ -46,6 +49,9 @@ export type App = {
   error: string | null;
   zoom: { deck: string; card: number } | null;
   showMembers: boolean;
+  /** The list of rounds is open; a past round is shown instead of the game. */
+  showRounds: boolean;
+  viewRound: number | null;
   toast: string | null;
   render(): void;
   setName(name: string): void;
@@ -80,6 +86,9 @@ const playerStorage = (key: string): KeyValueStore => ({
 function saveLocals() {
   sessionStorage.setItem(LOCALS, JSON.stringify(app.locals.map((l) => ({ key: l.key, name: l.name }))));
   sessionStorage.setItem(LOCKED, app.locked ? "1" : "");
+  // The address names the players too: see address.ts.
+  const first = app.locals[0];
+  if (first) history.replaceState(null, "", location.pathname + location.search + roomHash(first.room.code, app.locals.map((l) => l.name)));
 }
 
 function savedLocals(): { key: string; name: string }[] {
@@ -150,11 +159,13 @@ const app: App = {
   },
   // The last name typed on this browser is only a suggestion.
   name: localStorage.getItem("meselo:name") ?? "",
-  code: location.hash.slice(1),
+  code: location.hash.slice(1).split("/")[0] ?? "",
   busy: null,
   error: null,
   zoom: null,
   showMembers: false,
+  showRounds: false,
+  viewRound: null,
   toast: null,
   render,
   setName(name) {
@@ -181,6 +192,8 @@ const app: App = {
     app.locked = false;
     app.zoom = null;
     app.showMembers = false;
+    app.showRounds = false;
+    app.viewRound = null;
     saveLocals();
     render();
   },
@@ -202,6 +215,8 @@ const app: App = {
     app.active = app.locals[0] ?? null;
     app.zoom = null;
     app.showMembers = false;
+    app.showRounds = false;
+    app.viewRound = null;
     if (app.locals.length === 0) {
       app.locked = false;
       history.replaceState(null, "", location.pathname + location.search);
@@ -243,7 +258,6 @@ async function openFirst(code: string | undefined) {
     leaveAll();
     const local = await openLocal(newKey(), app.name.trim(), code);
     app.active = local;
-    history.replaceState(null, "", `${location.pathname}${location.search}#${local.room.code}`);
   } catch (e) {
     app.error = e instanceof RoomError ? e.message : `Something went wrong: ${(e as Error).message}`;
   } finally {
@@ -300,16 +314,40 @@ async function retryName(name: string) {
   }
 }
 
-async function openLocal(key: string, name: string, code: string | undefined): Promise<Local> {
+/** The order of a round's steps, to tell a new step from a late copy of an old one. */
+const STEPS = ["waiting", "clue", "submit", "vote", "reveal"];
+let stepSeen = -1;
+
+async function openLocal(key: string, name: string, code: string | undefined, fromAddress = false): Promise<Local> {
   const room = await Room.open({ game: meselo, name, code, storage: playerStorage(key) });
-  const local: Local = { key, name, room, selected: [], clue: "", lastPhase: "", off: () => {} };
+  const local: Local = { key, name, room, selected: [], clue: "", lastPhase: "", fromAddress, off: () => {} };
   const offState = room.subscribe(() => {
+    // A copied address names people who are already playing: this is
+    // someone else, who joins under their own name.
+    if (local.fromAddress && room.status === "name-taken") {
+      dropTaken(local);
+      return;
+    }
+    if (room.status === "member") local.fromAddress = false;
     // A new phase starts with nothing picked.
     const g = room.state?.game as { phase?: { name: string }; round?: number } | null;
     const phase = `${room.state?.phase}:${g?.round ?? ""}:${g?.phase?.name ?? ""}`;
     if (phase !== local.lastPhase) {
       local.lastPhase = phase;
       local.selected = [];
+      // Players sharing the screen: each new step hides it, so that the next
+      // one picks their name; the reveal is for everybody, so it opens it.
+      // Every player of the tab has a connection of their own and sees the
+      // same step a little apart: only the first sighting counts.
+      const step = g?.phase ? (g.round ?? 0) * 10 + STEPS.indexOf(g.phase.name) : -1;
+      if (step > stepSeen) {
+        stepSeen = step;
+        if (app.locals.length > 1 && g!.phase!.name !== "waiting") {
+          app.locked = g!.phase!.name !== "reveal";
+          if (app.locked) app.zoom = null;
+          saveLocals();
+        }
+      }
     }
     render();
   });
@@ -322,6 +360,20 @@ async function openLocal(key: string, name: string, code: string | undefined): P
   };
   app.locals.push(local);
   return local;
+}
+
+function dropTaken(local: Local) {
+  local.off();
+  void local.room.leave();
+  app.locals = app.locals.filter((l) => l !== local);
+  if (app.active === local) app.active = app.locals[0] ?? null;
+  if (app.locals.length === 0) {
+    sessionStorage.removeItem(LOCALS);
+    history.replaceState(null, "", location.pathname + location.search + roomHash(local.room.code, []));
+    app.name = "";
+    app.locked = false;
+  } else saveLocals();
+  render();
 }
 
 function leaveAll() {
@@ -341,6 +393,8 @@ function render() {
   const caret = key ? [active!.selectionStart, active!.selectionEnd] : null;
 
   const room = app.room;
+  // The tab title says whose screen it is, for switching between tabs.
+  document.title = app.active ? `${app.active.name} · Mesélő` : "Mesélő";
   root.replaceChildren(!room ? homeView(app) : app.locked ? lockView(app) : roomView(app, room));
   if (app.toast) root.append(h("div", { class: "toast", role: "status" }, app.toast));
 
@@ -355,14 +409,19 @@ function render() {
 
 // ---------------------------------------------------------------- page life
 
-/** Opens again the players this tab had, after a reload or a return from the back/forward cache. */
-async function restore(code: string) {
-  const saved = savedLocals();
+/**
+ * Opens again the players this tab had, after a reload or a return from the
+ * back/forward cache; or the players the address names (see address.ts).
+ */
+async function restore(code: string, names: readonly string[] = []) {
+  let saved = savedLocals();
   const locked = sessionStorage.getItem(LOCKED) === "1";
+  const fromAddress = saved.length === 0;
+  if (fromAddress) saved = names.map((name, i) => ({ key: `p${i + 1}`, name }));
   if (saved.length === 0) {
     // A link opened in a new tab: this may well be someone else than the
     // last name typed here, so they type their name and press Join.
-    app.code = code.replace(/^#/, "");
+    app.code = code;
     app.name = "";
     render();
     root.querySelector<HTMLInputElement>('[data-key="name"]')?.focus();
@@ -373,7 +432,7 @@ async function restore(code: string) {
   leaveAll();
   for (const s of saved) {
     try {
-      await openLocal(s.key, s.name, code);
+      await openLocal(s.key, s.name, code, fromAddress);
     } catch (e) {
       app.error = e instanceof RoomError ? e.message : `Something went wrong: ${(e as Error).message}`;
       break;
@@ -400,14 +459,18 @@ addEventListener("pageshow", (e) => {
 });
 
 addEventListener("hashchange", () => {
-  const code = normalizeRoomCode(location.hash);
+  const { code, names } = parseHash(location.hash);
   const current = app.room && normalizeRoomCode(app.room.code);
-  if (code && code !== current) app.join(location.hash);
+  if (!code || code === current) return;
+  // Another room: this tab's players join it only if the address names them.
+  leaveAll();
+  sessionStorage.removeItem(LOCALS);
+  void restore(code, names);
 });
 
 await claimTab();
-const initial = location.hash.length > 1 ? location.hash : null;
-if (initial) void restore(initial);
+const initial = parseHash(location.hash);
+if (initial.code) void restore(initial.code, initial.names);
 else {
   sessionStorage.removeItem(LOCALS);
   render();

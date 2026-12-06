@@ -172,15 +172,17 @@ describe("room", () => {
     ben!.room.session({ type: "configure", settings: { start: 10 } });
     anna!.room.session({ type: "configure", settings: { start: 10 } });
     ben!.room.session({ type: "start" });
+    await until(ben!.room, () => rejections.length === 2, "start refused");
+    expect(rejections).toEqual(["Only the host can do that", "The host starts the game"]);
+    anna!.room.session({ type: "start" });
     await until(ben!.room, (r) => r.state?.phase === "playing", "playing");
-    expect(rejections).toEqual(["Only the host can do that"]);
 
     ben!.room.play({ add: 5 });
     anna!.room.play({ add: 1 });
     ben!.room.play({ add: "x" });
     await until(anna!.room, (r) => (r.state?.game as Counter | null)?.total === 16, "total 16");
-    await until(ben!.room, () => rejections.length === 2, "second rejection");
-    expect(rejections[1]).toBe("add a number");
+    await until(ben!.room, () => rejections.length === 3, "third rejection");
+    expect(rejections[2]).toBe("add a number");
     for (const c of [anna, ben, cleo]) await c!.room.leave();
   });
 

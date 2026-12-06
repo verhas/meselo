@@ -138,6 +138,7 @@ function sessionIntent(s: Room, from: PlayerId, i: SessionIntent, game: AnyGame,
     }
 
     case "start": {
+      if (!isHost) return no("The host starts the game");
       if (s.phase !== "lobby") return no("The game is already running");
       const seated = s.members.filter((m) => m.seated);
       const online = seated.filter((m) => m.online).length;

@@ -21,3 +21,9 @@ Amended 2026-12-04:
 - Members keep their points across disconnects. `playerId` lives in
   `localStorage`, and the host can admit a newcomer as a returning offline
   member.
+
+Amended 2026-12-06:
+
+- Only the host starts the game (`start` is host-only), like the
+  storyteller alone ends a round's reveal in Mesélő: one person decides,
+  so nobody starts by accident while others are still arriving.

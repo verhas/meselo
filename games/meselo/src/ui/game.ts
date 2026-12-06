@@ -3,10 +3,10 @@
 
 import type { PlayerId, Room } from "parlor";
 import type { App } from "../main";
-import { MAX_CLUE_LENGTH, waitingFor, type MeseloState, type Phase } from "../rules";
+import { MAX_CLUE_LENGTH, waitingFor, type MeseloState, type RoundResult } from "../rules";
 import { cardGrid, cardView } from "./cards";
 import { cls, h, type Child } from "./h";
-import { codeBox, hideButton, membersPanel } from "./room";
+import { codeBox, hideButton, membersPanel, whoAmI } from "./room";
 
 type Ctx = {
   app: App;
@@ -39,7 +39,20 @@ export function gameView(app: App, room: Room): HTMLElement {
       "header",
       { class: "top" },
       h("h1", null, "Mesélő"),
+      whoAmI(app, room),
       g.round > 0 && h("span", { class: "round" }, `Round ${g.round}`),
+      g.history.length > 0 &&
+        h(
+          "button",
+          {
+            class: "quiet",
+            onclick: () => {
+              app.showRounds = !app.showRounds;
+              app.render();
+            },
+          },
+          app.showRounds ? "Hide rounds" : "Rounds",
+        ),
       h(
         "button",
         { class: cls("quiet", s.pending.length > 0 && room.isHost && "attention"), onclick: toggleMembers },
@@ -59,9 +72,8 @@ export function gameView(app: App, room: Room): HTMLElement {
       ),
     app.showMembers && h("div", { class: "drawer" }, codeBox(app, room, true), membersPanel(app, room)),
     scoreboard(c),
-    phaseView(c),
-    waitingView(c),
-    handView(c),
+    app.showRounds && roundsList(c),
+    ...(app.viewRound !== null ? [pastRoundView(c, app.viewRound)] : [phaseView(c), waitingView(c), handView(c)]),
   );
 }
 
@@ -201,15 +213,40 @@ function phaseView(c: Ctx): HTMLElement {
     }
 
     case "reveal":
-      return revealView(c, ph);
+      return revealView(c);
   }
 }
 
-function revealView(c: Ctx, ph: Extract<Phase, { name: "reveal" }>): HTMLElement {
-  const { g, app, room } = c;
+function revealView(c: Ctx): HTMLElement {
+  const { g, me, room } = c;
+  const result = g.history[g.history.length - 1]!;
   const teller = g.storyteller!;
-  const voters = ph.players.filter((p) => p !== teller);
-  const found = voters.filter((p) => ph.table[ph.votes[p]!]?.owner === teller).length;
+  const tellerHere = g.seats.includes(teller) && !g.offline.includes(teller) && !g.observers.includes(teller);
+  const mayGoOn = g.seats.includes(me) && (me === teller || !tellerHere);
+  const next = () => room.play({ type: "next" });
+  return resultPanel(
+    c,
+    result,
+    "The cards",
+    mayGoOn
+      ? h(
+          "div",
+          { class: "go-on" },
+          h("button", { class: "primary big", onclick: next }, "Next round"),
+          me === teller
+            ? h("p", { class: "hint" }, "Talk about the cards first; you start the next round when everybody is ready.")
+            : h("p", { class: "hint" }, `${cap(c.name(teller))} is not here, so anyone can go on.`),
+        )
+      : h("p", { class: "hint" }, `${cap(c.name(teller))} starts the next round when you are done talking about the cards.`),
+  );
+}
+
+/** The cards, votes and points of a finished round. */
+function resultPanel(c: Ctx, r: RoundResult, title: string, footer: Child): HTMLElement {
+  const { g, app } = c;
+  const teller = r.storyteller;
+  const voters = r.players.filter((p) => p !== teller);
+  const found = voters.filter((p) => r.table[r.votes[p]!]?.owner === teller).length;
   const verdict =
     voters.length === 0
       ? "Nobody voted."
@@ -219,8 +256,8 @@ function revealView(c: Ctx, ph: Extract<Phase, { name: "reveal" }>): HTMLElement
           ? "Everybody found it: too easy. The storyteller gets nothing."
           : `${found} of ${voters.length} found the storyteller's card.`;
   const table = cardGrid(
-    ph.table.map((t, i) => {
-      const by = voters.filter((p) => ph.votes[p] === i).map(c.name);
+    r.table.map((t, i) => {
+      const by = voters.filter((p) => r.votes[p] === i).map(c.name);
       return cardView(app, g.deck, t.card, {
         label: String(i + 1),
         marked: t.owner === teller,
@@ -232,20 +269,84 @@ function revealView(c: Ctx, ph: Extract<Phase, { name: "reveal" }>): HTMLElement
     }),
     "table",
   );
-  const gains = Object.entries(ph.gained)
-    .filter(([p]) => g.seats.includes(p))
-    .sort((a, b) => b[1] - a[1]);
+  const gains = Object.entries(r.gained).sort((a, b) => b[1] - a[1]);
   return panel(
-    "The cards",
-    clueLine(ph.clue),
+    title,
+    h("p", { class: "hint" }, `${cap(c.name(teller))} told:`),
+    clueLine(r.clue),
     h("p", null, verdict),
     table,
     h(
       "ul",
       { class: "gains" },
-      gains.map(([p, n]) => h("li", null, h("span", null, cap(c.name(p))), h("strong", null, `+${n}`), h("span", { class: "hint" }, ` = ${g.scores[p] ?? 0}`))),
+      gains.map(([p, n]) => h("li", null, h("span", null, cap(c.name(p))), h("strong", null, `+${n}`), h("span", { class: "hint" }, ` = ${r.scores[p] ?? 0}`))),
     ),
-    g.seats.includes(c.me) && h("button", { class: "primary big", onclick: () => room.play({ type: "next" }) }, "Next round"),
+    footer,
+  );
+}
+
+// ---------------------------------------------------------------- rounds
+
+/** The finished rounds, to look back at any of them. */
+function roundsList(c: Ctx): HTMLElement {
+  const { g, app, me } = c;
+  const open = (n: number) => {
+    app.viewRound = n;
+    app.showRounds = false;
+    app.render();
+  };
+  return h(
+    "section",
+    { class: "panel rounds" },
+    h("h2", null, "Rounds"),
+    h(
+      "ol",
+      null,
+      [...g.history].reverse().map((r) =>
+        h(
+          "li",
+          null,
+          h(
+            "button",
+            { class: cls("quiet", app.viewRound === r.round && "current"), onclick: () => open(r.round) },
+            h("span", { class: "n" }, `Round ${r.round}`),
+            h("span", null, `${cap(c.name(r.storyteller))}: `, r.clue ? `“${r.clue}”` : h("em", null, "said on the call")),
+            me in r.gained && h("span", { class: "hint" }, `you +${r.gained[me]}`),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/** A past round in place of the current phase, with the way back. */
+function pastRoundView(c: Ctx, n: number): HTMLElement {
+  const { g, app, me } = c;
+  const r = g.history.find((x) => x.round === n);
+  const go = (round: number | null) => {
+    app.viewRound = round;
+    app.render();
+  };
+  const i = r ? g.history.indexOf(r) : -1;
+  const before = g.history[i - 1];
+  const after = g.history[i + 1];
+  const yourTurn = waitingFor(g).includes(me);
+  return h(
+    "div",
+    null,
+    h(
+      "div",
+      { class: cls("banner", yourTurn && "warn") },
+      yourTurn ? "The game is waiting for you." : `You are looking at round ${n}; the game goes on meanwhile.`,
+      h("button", { class: "primary", onclick: () => go(null) }, "Back to the game"),
+    ),
+    r ? resultPanel(c, r, `Round ${n}`, null) : panel(`Round ${n}`, h("p", null, "This round was not played to the end.")),
+    h(
+      "div",
+      { class: "row round-nav" },
+      before && h("button", { onclick: () => go(before.round) }, `‹ Round ${before.round}`),
+      after && h("button", { onclick: () => go(after.round) }, `Round ${after.round} ›`),
+    ),
   );
 }
 

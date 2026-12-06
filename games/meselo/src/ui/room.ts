@@ -30,6 +30,12 @@ function localBar(app: App): HTMLElement {
   );
 }
 
+/** The name of the player whose screen this is, always in sight. */
+export function whoAmI(app: App, room: Room): HTMLElement {
+  const name = room.state?.members.find((m) => m.id === room.self)?.name ?? app.active?.name ?? "";
+  return h("span", { class: "me-badge" }, "You are ", h("strong", null, name));
+}
+
 /** Hides the screen before passing the device to someone else. */
 export function hideButton(app: App): HTMLElement | null {
   return app.locals.length > 1 ? null : h("button", { class: "quiet", onclick: () => app.lock() }, "Hide screen");
@@ -115,7 +121,7 @@ function lobbyView(app: App, room: Room): HTMLElement {
   return h(
     "main",
     { class: "lobby" },
-    h("header", { class: "top" }, h("h1", null, "Mesélő"), hideButton(app), h("button", { class: "quiet", onclick: () => app.leave() }, "Leave")),
+    h("header", { class: "top" }, h("h1", null, "Mesélő"), whoAmI(app, room), hideButton(app), h("button", { class: "quiet", onclick: () => app.leave() }, "Leave")),
     codeBox(app, room, room.isHost),
     membersPanel(app, room),
     h(
@@ -136,13 +142,16 @@ function lobbyView(app: App, room: Room): HTMLElement {
     h(
       "section",
       { class: "start" },
-      h("button", { class: "primary big", disabled: !enough, onclick: () => room.session({ type: "start" }) }, "Start the game"),
+      room.isHost &&
+        h("button", { class: "primary big", disabled: !enough, onclick: () => room.session({ type: "start" }) }, "Start the game"),
       h(
         "p",
         { class: "hint" },
-        enough
-          ? `${ready} players. Anyone can start; people can still join during the game.`
-          : `A game needs at least ${meselo.minPlayers} players online; ${ready} so far.`,
+        !enough
+          ? `A game needs at least ${meselo.minPlayers} players online; ${ready} so far.`
+          : room.isHost
+            ? `${ready} players. Start when everybody is here; people can still join during the game.`
+            : `${ready} players. The host starts the game when everybody is here.`,
       ),
     ),
   );
@@ -259,6 +268,7 @@ function memberRow(app: App, room: Room, m: Member): HTMLElement {
           },
         })
       : h("span", { class: "name" }, m.name),
+    me && h("span", { class: "tag teller" }, "you"),
     m.id === s.host && h("span", { class: "tag" }, "host"),
     !m.seated && h("span", { class: "tag" }, "observer"),
     !m.online && h("span", { class: "tag" }, "offline"),

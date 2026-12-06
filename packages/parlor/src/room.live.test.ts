@@ -45,7 +45,7 @@ describe.skipIf(!live)("live brokers", () => {
       await until(host, (r) => r.state!.pending.length === 1);
       host.session({ type: "admit", player: guest.self });
       await until(guest, (r) => r.status === "member");
-      guest.session({ type: "start" });
+      host.session({ type: "start" });
       await until(guest, (r) => r.state?.phase === "playing");
       guest.play({});
       await until(host, (r) => (r.state!.game as { n: number }).n === 1);

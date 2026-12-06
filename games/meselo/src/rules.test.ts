@@ -25,6 +25,9 @@ function act(s: MeseloState, player: PlayerId, intent: unknown, host: PlayerId =
   return r.state;
 }
 
+/** The storyteller ends the reveal. */
+const next = (s: MeseloState) => act(s, s.storyteller!, { type: "next" });
+
 function rejected(s: MeseloState, player: PlayerId, intent: unknown, host: PlayerId = "a"): string {
   const r = meselo.applyIntent(s, player, intent, ctx(host));
   if (r.ok) throw new Error(`${player} ${JSON.stringify(intent)} was accepted`);
@@ -92,6 +95,32 @@ describe("setup", () => {
 });
 
 describe("a round", () => {
+  it("lets only the storyteller start the next round, unless they are gone", () => {
+    let s = voteAll(submitAll(tell(start(["a", "b", "c", "d"]))), () => true);
+    const t = teller(s);
+    const other = others(s)[0]!;
+    expect(rejected(s, other, { type: "next" })).toMatch(/storyteller starts/);
+    expect(rejected(s, other, { type: "next" }, other)).toMatch(/storyteller starts/); // not even the host
+    const away = meselo.onPresenceChange(s, t, false, ctx());
+    expect(act(away, other, { type: "next" }).phase.name).toBe("clue");
+    expect(next(s).phase.name).toBe("clue");
+  });
+
+  it("keeps the result of every round", () => {
+    let s = tell(start(["a", "b", "c", "d"]), "first");
+    s = voteAll(submitAll(s), () => true);
+    const t1 = teller(s);
+    s = next(s);
+    s = voteAll(submitAll(tell(s, "second")), () => false);
+    expect(s.history.map((h) => [h.round, h.clue])).toEqual([[1, "first"], [2, "second"]]);
+    expect(s.history[0]!.storyteller).toBe(t1);
+    expect(s.history[1]!.scores).toEqual(s.scores);
+    expect(s.history[0]!.table).toHaveLength(4);
+    const renamed = meselo.onMemberReplaced(s, t1, "z", ctx());
+    expect(renamed.history[0]!.storyteller).toBe("z");
+    expect(Object.keys(renamed.history[0]!.scores)).toContain("z");
+  });
+
   it("goes clue → submit → vote → reveal → clue", () => {
     let s = start(["a", "b", "c", "d"]);
     const first = teller(s);
@@ -104,7 +133,7 @@ describe("a round", () => {
     cardsAccountedFor(s);
     s = voteAll(s, (p) => p === others(s)[0]);
     expect(s.phase.name).toBe("reveal");
-    s = act(s, "b", { type: "next" });
+    s = next(s);
     expect(s.phase.name).toBe("clue");
     expect(s.storyteller).toBe(s.seats[(s.seats.indexOf(first) + 1) % 4]);
     for (const p of s.seats) expect(hand(s, p)).toHaveLength(HAND_SIZE);
@@ -156,7 +185,7 @@ describe("a round", () => {
   it("keeps going when the draw pile runs out", () => {
     let s = start(["a", "b", "c", "d", "e", "f", "g", "h"]);
     for (let i = 0; i < 12; i++) {
-      s = act(playRound(s), "a", { type: "next" });
+      s = next(playRound(s));
       for (const p of s.seats) expect(hand(s, p)).toHaveLength(HAND_SIZE);
       cardsAccountedFor(s);
     }
@@ -270,7 +299,7 @@ describe("members", () => {
     expect(s.phase).toMatchObject({ name: "submit", perPlayer: 2 });
     expect("players" in s.phase && s.phase.players).not.toContain("d");
     expect(s.scores.d).toBe(0);
-    s = act(voteAll(submitAll(s), () => true), "a", { type: "next" });
+    s = next(voteAll(submitAll(s), () => true));
     expect(s.phase).toMatchObject({ name: "clue", perPlayer: 1 });
     expect(hand(s, "d")).toHaveLength(HAND_SIZE);
     cardsAccountedFor(s);
@@ -279,7 +308,7 @@ describe("members", () => {
   it("starts a round when a third player comes online", () => {
     let s = playRound(start(["a", "b", "c"]));
     s = meselo.onPresenceChange(s, "c", false, ctx());
-    s = act(s, "a", { type: "next" });
+    s = next(s);
     expect(s.phase.name).toBe("waiting");
     s = meselo.onPresenceChange(s, "c", true, ctx());
     expect(s.phase.name).toBe("clue");
@@ -302,18 +331,18 @@ describe("members", () => {
 
   it("makes an observer: skipped if waited for, not dealt in, points kept", () => {
     let s = playRound(start(["a", "b", "c", "d"]));
-    s = act(s, "a", { type: "next" });
+    s = next(s);
     const o = others(s)[0]!;
     s = tell(s);
     s = meselo.onSeatChange(s, o, false, ctx());
     expect(waitingFor(s)).not.toContain(o);
     const points = s.scores[o];
-    s = act(voteAll(submitAll(s), () => true), "a", { type: "next" });
+    s = next(voteAll(submitAll(s), () => true));
     expect(s.phase).toMatchObject({ name: "clue", perPlayer: 2 });
     expect("players" in s.phase && s.phase.players).not.toContain(o);
     expect(s.scores[o]).toBe(points);
     s = meselo.onSeatChange(s, o, true, ctx());
-    s = act(playRound(s), "a", { type: "next" });
+    s = next(playRound(s));
     expect("players" in s.phase && s.phase.players).toContain(o);
   });
 
@@ -326,7 +355,7 @@ describe("members", () => {
     expect(s.scores[p]).toBeUndefined();
     expect(s.phase.name === "submit" && s.phase.submitted[p]).toBeUndefined();
     cardsAccountedFor(s);
-    s = act(voteAll(submitAll(s), () => true), others(s)[0]!, { type: "next" });
+    s = next(voteAll(submitAll(s), () => true));
     cardsAccountedFor(s);
   });
 

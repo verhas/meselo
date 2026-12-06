@@ -49,6 +49,19 @@ export type Phase =
       gained: Record<PlayerId, number>;
     } & Round);
 
+/** What happened in a finished round, kept for looking back. */
+export type RoundResult = {
+  round: number;
+  storyteller: PlayerId;
+  clue: string | null;
+  players: PlayerId[];
+  table: TableCard[];
+  votes: Record<PlayerId, number>;
+  gained: Record<PlayerId, number>;
+  /** Totals after the round. */
+  scores: Record<PlayerId, number>;
+};
+
 export type MeseloState = {
   /** The card set of this game (games/meselo/docs/card-sets.md). */
   deck: string;
@@ -68,6 +81,8 @@ export type MeseloState = {
   /** This round's storyteller, or the last one while `waiting`; null before the first. */
   storyteller: PlayerId | null;
   phase: Phase;
+  /** Every round that reached the reveal, oldest first. */
+  history: RoundResult[];
 };
 
 export type MeseloIntent =
@@ -210,7 +225,17 @@ function afterVote(s: MeseloState): MeseloState {
   const gained = score(s.storyteller!, voters, ph.table, ph.votes);
   const scores = { ...s.scores };
   for (const [p, n] of Object.entries(gained)) if (has(scores, p)) scores[p] = scores[p]! + n;
-  return { ...s, scores, phase: { ...ph, name: "reveal", gained } };
+  const result: RoundResult = {
+    round: s.round,
+    storyteller: s.storyteller!,
+    clue: ph.clue,
+    players: ph.players,
+    table: ph.table,
+    votes: ph.votes,
+    gained,
+    scores,
+  };
+  return { ...s, scores, history: [...s.history, result], phase: { ...ph, name: "reveal", gained } };
 }
 
 /**
@@ -343,6 +368,11 @@ export function applyIntent(s: MeseloState, player: PlayerId, raw: unknown, ctx:
     case "next": {
       if (ph.name !== "reveal") return fail("The round is not over yet");
       if (!s.seats.includes(player)) return fail("Only players can start the next round");
+      // The storyteller ends the talk about the cards. Should they be gone,
+      // anyone at the table may go on.
+      const teller = s.storyteller;
+      const tellerHere = teller !== null && s.seats.includes(teller) && !s.offline.includes(teller) && !s.observers.includes(teller);
+      if (tellerHere && player !== teller) return fail("The storyteller starts the next round");
       const discard = [...s.discard, ...ph.table.map((t) => t.card)];
       return ok(startRound({ ...s, discard }, s.storyteller, ctx.rng));
     }
@@ -389,6 +419,15 @@ function rename(s: MeseloState, from: PlayerId, to: PlayerId): MeseloState {
     scores: keys(s.scores),
     storyteller: s.storyteller === null ? null : r(s.storyteller),
     phase,
+    history: s.history.map((h) => ({
+      ...h,
+      storyteller: r(h.storyteller),
+      players: h.players.map(r),
+      table: h.table.map((t) => ({ ...t, owner: r(t.owner) })),
+      votes: keys(h.votes),
+      gained: keys(h.gained),
+      scores: keys(h.scores),
+    })),
   };
 }
 
@@ -406,13 +445,14 @@ export function setup(players: readonly PlayerId[], rng: Rng, settings: MeseloSe
     round: 0,
     storyteller: null,
     phase: { name: "waiting" },
+    history: [],
   };
   return startRound(initial, null, rng);
 }
 
 export const meselo: GameDefinition<MeseloState, unknown, MeseloSettings> = {
   id: "meselo",
-  version: 1,
+  version: 2,
   minPlayers: MIN_ROUND_PLAYERS,
   maxPlayers: 8,
   defaultSettings: () => ({ deck: decks[0]?.id ?? "" }),
