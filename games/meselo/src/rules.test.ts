@@ -26,7 +26,7 @@ function act(s: MeseloState, player: PlayerId, intent: unknown, host: PlayerId =
 }
 
 /** The storyteller ends the reveal. */
-const next = (s: MeseloState) => act(s, s.storyteller!, { type: "next" });
+const next = (s: MeseloState) => act(s, "a", { type: "next" }); // "a" is the host
 
 function rejected(s: MeseloState, player: PlayerId, intent: unknown, host: PlayerId = "a"): string {
   const r = meselo.applyIntent(s, player, intent, ctx(host));
@@ -95,14 +95,12 @@ describe("setup", () => {
 });
 
 describe("a round", () => {
-  it("lets only the storyteller start the next round, unless they are gone", () => {
-    let s = voteAll(submitAll(tell(start(["a", "b", "c", "d"]))), () => true);
+  it("lets only the host start the next round", () => {
+    const s = voteAll(submitAll(tell(start(["a", "b", "c", "d"]))), () => true);
     const t = teller(s);
-    const other = others(s)[0]!;
-    expect(rejected(s, other, { type: "next" })).toMatch(/storyteller starts/);
-    expect(rejected(s, other, { type: "next" }, other)).toMatch(/storyteller starts/); // not even the host
-    const away = meselo.onPresenceChange(s, t, false, ctx());
-    expect(act(away, other, { type: "next" }).phase.name).toBe("clue");
+    if (t !== "a") expect(rejected(s, t, { type: "next" })).toMatch(/host starts/); // not even the storyteller
+    expect(rejected(s, "b", { type: "next" })).toMatch(/host starts/);
+    expect(act(s, "b", { type: "next" }, "b").phase.name).toBe("clue"); // b took over as host
     expect(next(s).phase.name).toBe("clue");
   });
 

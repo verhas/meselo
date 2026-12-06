@@ -367,12 +367,9 @@ export function applyIntent(s: MeseloState, player: PlayerId, raw: unknown, ctx:
 
     case "next": {
       if (ph.name !== "reveal") return fail("The round is not over yet");
-      if (!s.seats.includes(player)) return fail("Only players can start the next round");
-      // The storyteller ends the talk about the cards. Should they be gone,
-      // anyone at the table may go on.
-      const teller = s.storyteller;
-      const tellerHere = teller !== null && s.seats.includes(teller) && !s.offline.includes(teller) && !s.observers.includes(teller);
-      if (tellerHere && player !== teller) return fail("The storyteller starts the next round");
+      // The host ends the talk about the cards, so that nobody presses on by
+      // accident. A host who leaves hands the room to another member.
+      if (player !== ctx.host) return fail("The host starts the next round");
       const discard = [...s.discard, ...ph.table.map((t) => t.card)];
       return ok(startRound({ ...s, discard }, s.storyteller, ctx.rng));
     }

@@ -31,7 +31,7 @@ players stop, that is, until everyone has left the room (session layer).
 | `clue` | storyteller | picks a card from their hand, says the clue on the call, optionally types it | the storyteller tells |
 | `submit` | the round's other players | each gives one card from their hand that fits the clue (two cards in a 3-player round) | all of them have submitted |
 | `vote` | the round's other players | each votes for the card they think is the storyteller's, not their own | all of them have voted |
-| `reveal` | anyone | sees whose card was whose, who voted for what, and the points | someone presses *Next round* |
+| `reveal` | anyone | sees whose card was whose, who voted for what, and the points | the host presses *Next round* |
 
 ### Round players
 
@@ -182,7 +182,7 @@ cards nor other players' votes (players are friends: hidden, not protected).
 | `{ type: "submit", cards }` | `submit` | a round player, not the storyteller | `perPlayer` cards from their hand; may be changed until the phase ends |
 | `{ type: "vote", slot }` | `vote` | a round player, not the storyteller | a slot that is not their own card; may be changed until the phase ends |
 | `{ type: "skip", player }` | `clue`, `submit`, `vote` | storyteller, host, or any round player | see *Skipping a player* |
-| `{ type: "next" }` | `reveal` | the storyteller; anyone seated if the storyteller is offline, an observer or gone (so that nobody ends the talk about the cards by accident) | discards the table, tops up hands, next storyteller → `clue` (or `waiting`) |
+| `{ type: "next" }` | `reveal` | the host (so that nobody ends the talk about the cards by accident; a host who leaves hands the room on) | discards the table, tops up hands, next storyteller → `clue` (or `waiting`) |
 
 Anything else is rejected with a reason the sender's screen shows ("It is not
 your turn", "That card is not in your hand", ...).

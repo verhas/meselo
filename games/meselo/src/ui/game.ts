@@ -234,26 +234,22 @@ function phaseView(c: Ctx): HTMLElement {
 }
 
 function revealView(c: Ctx): HTMLElement {
-  const { g, me, room } = c;
+  const { g, room } = c;
   const result = g.history[g.history.length - 1]!;
-  const teller = g.storyteller!;
-  const tellerHere = g.seats.includes(teller) && !g.offline.includes(teller) && !g.observers.includes(teller);
-  const mayGoOn = g.seats.includes(me) && (me === teller || !tellerHere);
   const next = () => room.play({ type: "next" });
+  const host = room.state?.host;
   return resultPanel(
     c,
     result,
     "The cards",
-    mayGoOn
+    room.isHost
       ? h(
           "div",
           { class: "go-on" },
           h("button", { class: "primary big", onclick: next }, "Next round"),
-          me === teller
-            ? h("p", { class: "hint" }, "Talk about the cards first; you start the next round when everybody is ready.")
-            : h("p", { class: "hint" }, `${cap(c.name(teller))} is not here, so anyone can go on.`),
+          h("p", { class: "hint" }, "Talk about the cards first; you start the next round when everybody is ready."),
         )
-      : h("p", { class: "hint" }, `${cap(c.name(teller))} starts the next round when you are done talking about the cards.`),
+      : h("p", { class: "hint" }, `${host ? cap(c.name(host)) : "The host"} starts the next round when you are done talking about the cards.`),
   );
 }
 
