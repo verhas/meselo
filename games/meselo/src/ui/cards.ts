@@ -11,10 +11,36 @@ export function cardImage(deck: string, card: number, large = false): HTMLImageE
   const key = `${deck}/${card}/${large}`;
   let img = images.get(key);
   if (!img) {
-    img = h("img", { src: cardUrl(deck, card), alt: `card ${card}`, loading: large ? "eager" : "lazy", draggable: false });
+    img = h("img", { alt: `card ${card}`, loading: large ? "eager" : "lazy", decoding: "async", draggable: false });
+    img.src = cardUrl(deck, card);
     images.set(key, img);
   }
   return img;
+}
+
+let preloading: string | null = null;
+
+/**
+ * Loads every card of a set in the background, a few at a time and at low
+ * priority, as soon as the set is known: the game then never waits for a
+ * picture. Choosing another set stops it and loads that one instead.
+ */
+export function preloadDeck(deck: string, count: number) {
+  if (preloading === deck || count <= 0) return;
+  // The user asked the browser to save data: pictures load when shown.
+  if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  preloading = deck;
+  let next = 1;
+  const worker = async () => {
+    while (preloading === deck && next <= count) {
+      const img = cardImage(deck, next++);
+      if (img.complete && img.naturalWidth > 0) continue;
+      img.fetchPriority = "low";
+      img.loading = "eager"; // a lazy picture outside the page would never load
+      await img.decode().catch(() => undefined);
+    }
+  };
+  for (let i = 0; i < 3; i++) void worker();
 }
 
 export type CardOptions = {

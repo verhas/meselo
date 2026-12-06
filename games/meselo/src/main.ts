@@ -7,7 +7,11 @@
 
 import { Room, RoomError, normalizeRoomCode, type KeyValueStore } from "parlor";
 import { parseHash, roomHash } from "./address";
-import { meselo } from "./rules";
+import { findDeck } from "./decks";
+import { meselo, type MeseloSettings } from "./rules";
+import { preloadDeck } from "./ui/cards";
+import { screenMode } from "./ui/game";
+import { loadPastimes, stopPastime } from "./ui/pastime";
 import { h } from "./ui/h";
 import { homeView } from "./ui/home";
 import { lockView } from "./ui/lock";
@@ -322,6 +326,12 @@ async function openLocal(key: string, name: string, code: string | undefined, fr
   const room = await Room.open({ game: meselo, name, code, storage: playerStorage(key) });
   const local: Local = { key, name, room, selected: [], clue: "", lastPhase: "", fromAddress, off: () => {} };
   const offState = room.subscribe(() => {
+    // The card set is known: load its pictures before the game needs them.
+    const deck = (room.state?.game as { deck?: string } | null)?.deck ?? (room.state?.settings as MeseloSettings | undefined)?.deck;
+    if (deck && (room.status === "member" || room.status === "pending")) {
+      preloadDeck(deck, findDeck(deck)?.cards ?? 0);
+      void loadPastimes();
+    }
     // A copied address names people who are already playing: this is
     // someone else, who joins under their own name.
     if (local.fromAddress && room.status === "name-taken") {
@@ -395,6 +405,11 @@ function render() {
   const room = app.room;
   // The tab title says whose screen it is, for switching between tabs.
   document.title = app.active ? `${app.active.name} · Mesélő` : "Mesélő";
+  // The page's colour says what this player is doing: waiting, telling,
+  // giving cards or voting.
+  const mode = room && !app.locked ? screenMode(room) : null;
+  document.body.dataset.mode = mode ?? "";
+  if (mode !== "wait" || app.viewRound !== null) stopPastime();
   root.replaceChildren(!room ? homeView(app) : app.locked ? lockView(app) : roomView(app, room));
   if (app.toast) root.append(h("div", { class: "toast", role: "status" }, app.toast));
 

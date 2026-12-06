@@ -6,6 +6,7 @@ import type { App } from "../main";
 import { MAX_CLUE_LENGTH, waitingFor, type MeseloState, type RoundResult } from "../rules";
 import { cardGrid, cardView } from "./cards";
 import { cls, h, type Child } from "./h";
+import { pastimeView } from "./pastime";
 import { codeBox, hideButton, membersPanel, whoAmI } from "./room";
 
 type Ctx = {
@@ -16,6 +17,19 @@ type Ctx = {
   name: (p: PlayerId) => string;
   online: (p: PlayerId) => boolean;
 };
+
+/** What the player of this screen is doing; the page's colour follows it. */
+export type ScreenMode = "wait" | "tell" | "give" | "vote" | null;
+
+export function screenMode(room: Room): ScreenMode {
+  const s = room.state;
+  if (!s || room.status !== "member" || s.phase !== "playing") return null;
+  const g = s.game as MeseloState;
+  const ph = g.phase;
+  if (ph.name === "reveal") return null;
+  if (!waitingFor(g).includes(room.self)) return "wait";
+  return ph.name === "clue" ? "tell" : ph.name === "submit" ? "give" : ph.name === "vote" ? "vote" : "wait";
+}
 
 export function gameView(app: App, room: Room): HTMLElement {
   const s = room.state!;
@@ -73,7 +87,9 @@ export function gameView(app: App, room: Room): HTMLElement {
     app.showMembers && h("div", { class: "drawer" }, codeBox(app, room, true), membersPanel(app, room)),
     scoreboard(c),
     app.showRounds && roundsList(c),
-    ...(app.viewRound !== null ? [pastRoundView(c, app.viewRound)] : [phaseView(c), waitingView(c), handView(c)]),
+    ...(app.viewRound !== null
+      ? [pastRoundView(c, app.viewRound)]
+      : [phaseView(c), waitingView(c), screenMode(room) === "wait" && pastimeView(room.code), handView(c)]),
   );
 }
 
