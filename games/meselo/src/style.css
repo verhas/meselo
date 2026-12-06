@@ -19,10 +19,11 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: var(--bg); transition: background-color 0.6s; }
 /* The colour says what this player is doing (screenMode in ui/game.ts). */
-body[data-mode="wait"] { --bg: #e7edf0; }
-body[data-mode="tell"] { --bg: #f7e6cc; }
-body[data-mode="give"] { --bg: #e5f0df; }
-body[data-mode="vote"] { --bg: #ebe4f4; }
+/* Strong enough to tell apart at a glance; --muted darkens with each, for contrast. */
+body[data-mode="wait"] { --bg: #9fb3c2; --muted: #2f3d47; }
+body[data-mode="tell"] { --bg: #f0b45c; --muted: #5a3d10; }
+body[data-mode="give"] { --bg: #8fca78; --muted: #2f4a22; }
+body[data-mode="vote"] { --bg: #b9a0e3; --muted: #3d2d5c; }
 #app { max-width: 1100px; margin: 0 auto; padding: 16px; }
 h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 600; letter-spacing: 0.02em; margin: 0; }
 h2 { font-size: 1.05rem; margin: 0 0 8px; }
@@ -167,5 +168,6 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 .pastime .label { margin: 0 0 6px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .pastime blockquote, .pastime .big { font-family: Georgia, serif; font-size: 1.2rem; margin: 0; }
 .pastime .by { margin: 6px 0 0; color: var(--muted); }
-.pastime .answer { margin: 8px 0 0; font-weight: 600; opacity: 0; transition: opacity 0.6s; }
-.pastime .answer.shown { opacity: 1; }
+.pastime .answer { margin: 8px 0 0; font-weight: 600; display: none; }
+.pastime .answer.shown { display: block; }
+.pastime button.small { margin: 8px 0 0; }

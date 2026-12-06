@@ -11,7 +11,7 @@ import { findDeck } from "./decks";
 import { meselo, type MeseloSettings } from "./rules";
 import { preloadDeck } from "./ui/cards";
 import { screenMode } from "./ui/game";
-import { loadPastimes, stopPastime } from "./ui/pastime";
+import { loadPastimes } from "./ui/pastime";
 import { h } from "./ui/h";
 import { homeView } from "./ui/home";
 import { lockView } from "./ui/lock";
@@ -409,7 +409,6 @@ function render() {
   // giving cards or voting.
   const mode = room && !app.locked ? screenMode(room) : null;
   document.body.dataset.mode = mode ?? "";
-  if (mode !== "wait" || app.viewRound !== null) stopPastime();
   root.replaceChildren(!room ? homeView(app) : app.locked ? lockView(app) : roomView(app, room));
   if (app.toast) root.append(h("div", { class: "toast", role: "status" }, app.toast));
 

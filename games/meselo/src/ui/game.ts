@@ -89,7 +89,7 @@ export function gameView(app: App, room: Room): HTMLElement {
     app.showRounds && roundsList(c),
     ...(app.viewRound !== null
       ? [pastRoundView(c, app.viewRound)]
-      : [phaseView(c), waitingView(c), screenMode(room) === "wait" && pastimeView(room.code), handView(c)]),
+      : [phaseView(c), waitingView(c), screenMode(room) === "wait" && pastimeView(room.code, g.round, g.phase.name), handView(c)]),
   );
 }
 
